@@ -1,7 +1,7 @@
 ---
 title: "What I Learned Building a Self-Extending ML Benchmark"
 subtitle: "Six months of turning a thesis into a living system: the methodology that worked, the results that humbled me, and what infrastructure actually buys you."
-series: "Benchmarking 44 Clustering Algorithms: Part 7 (Finale)"
+series: "Benchmarking 61 Clustering Algorithms: Part 7 (Finale)"
 tags: [machine-learning, benchmarking, research, mlops, data-science]
 ---
 
@@ -9,7 +9,7 @@ tags: [machine-learning, benchmarking, research, mlops, data-science]
 
 This series started with a frozen table at the end of a master's thesis
 and ended with a reinforcement-learning agent that learned to cluster
-from primitives. Forty-three algorithms, fifteen dataset regimes, a
+from primitives. Sixty-one algorithms, twenty dataset families, a
 live dashboard, and a stack of results, some of which made me look
 clever and some of which made me look foolish, which is exactly the
 right ratio.
@@ -27,7 +27,7 @@ this algorithm good?" and start asking "good *compared to what,
 where, and does that hold up when I change the data?*" Every idea in
 Parts 3–6 (synthesizing algorithms, learned routing, the RL agent)
 was only tractable because adding a candidate and seeing it ranked
-against 42 others was a one-line config change, not a research project.
+against 60 others was a one-line config change, not a research project.
 
 Cheap evaluation is a force multiplier on the *number of ideas you're
 willing to test*, including the bad ones. Most of mine were bad. The
@@ -46,19 +46,20 @@ it. The lesson generalizes: **build the layer that learns from results,
 then make producing results cheap.** The intelligence accrues in the
 data, not the code.
 
-## 3. Your leaderboard is lying, by an amount that grows with cleverness
+## 3. Your leaderboard is optimistic, and you have to measure by how much
 
-The hardest lesson (Part 5). I built seven increasingly sophisticated
-routers. Each one scored better on the training distribution than the
-last. Each one *also* generalized worse. The top model dropped 13 ARI
-points on unseen data and lost to a plain mixture model from the 2000s.
+The hardest lesson (Part 5). My routers topped the leaderboard, but
+that leaderboard let them train on near-twins of every test dataset.
+Hide a whole dataset family from them and the best routers fall from
+0.815 to 0.745, statistically level with a single well-chosen
+algorithm. Their edge comes from having seen a family's winner before.
 
-Sophistication bought training-set accuracy and paid for it in
-generalization, monotonically, every step. If you do algorithm
-selection, AutoML, or meta-learning, the only number you can trust is
-the one from data your system has never touched, and you have to build
-that test on purpose, because your normal workflow will never produce
-it for you.
+Worse, my first attempt at this test was itself broken, and it
+produced a cleaner, more shareable story ("the simplest model won")
+that turned out to be wrong. If you do algorithm selection, AutoML, or
+meta-learning, decide what "unseen" means for your deployment, build
+that test on purpose, and then check the test as hard as you checked
+the model.
 
 ## 4. Honest negative results are the most valuable output
 
@@ -66,8 +67,9 @@ Three of my best findings were failures:
 
 - Composed algorithms tie the best classical methods but don't beat
   them. The component frontier is real (Part 3).
-- The fanciest router overfits; simple + classical wins out of
-  distribution (Part 5).
+- The routers' lead disappears on data families they haven't seen;
+  there they tie the best single algorithm (Part 5). The first version
+  of that finding was an artefact of a broken test.
 - The RL agent learns individual moves but not multi-step sequences:
   the behavior-cloning ceiling (Part 6).
 
@@ -110,7 +112,7 @@ the difference between "I have opinions about clustering algorithms"
 and "I have evidence, including the evidence that I was wrong." The
 results came and went. The infrastructure is what compounded.
 
-Everything (code, dashboard, the 419-row trajectory dataset, every
+Everything (code, dashboard, the trajectory data, every
 algorithm version, and the original thesis) is open:
 https://github.com/Ashail33/clustbench
 https://ashail33.github.io/clustbench/
