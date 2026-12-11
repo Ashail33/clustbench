@@ -1,7 +1,7 @@
 ---
 title: "I Rebuilt My Master's Thesis as a Benchmark Anyone Can Run"
 subtitle: "Clustering papers are almost impossible to compare. So I built the boring infrastructure that fixes the lower half of that problem."
-series: "Benchmarking 44 Clustering Algorithms, Part 1"
+series: "Benchmarking 61 Clustering Algorithms, Part 1"
 tags: [machine-learning, clustering, benchmarking, data-science, reproducibility]
 ---
 
@@ -24,6 +24,9 @@ answers and no way to line them up.
 
 So I built **clustbench**: a benchmark harness that takes the thing my
 thesis *described* and makes it something you can actually *run*.
+(It isn't related to Marek Gagolewski's excellent clustering-benchmarks
+package, which is also imported as `clustbench` in Python. That one
+curates benchmark datasets; this one runs and ranks algorithms.)
 
 > Live dashboard: https://ashail33.github.io/clustbench/
 > Code: https://github.com/Ashail33/clustbench
@@ -59,8 +62,8 @@ re-runs itself on every commit is one you can *audit*.
 
 ## The shape of the current run
 
-The canonical config runs **43 algorithms across 15 dataset
-configurations at 3 seeds each**, roughly 2,900 individual
+The canonical config runs **61 algorithms on 140 tasks drawn from 20
+dataset families, at 5 seeds each**: 8,539 individual
 (algorithm, dataset, seed) results. That includes the classic
 baselines (k-means, DBSCAN, GMM, spectral, agglomerative, BIRCH,
 mean-shift, OPTICS), several big-data methods from the review, and a
@@ -70,17 +73,17 @@ Here's the headline you'd expect, and the one you wouldn't:
 
 | algorithm | mean ARI |
 |---|---|
-| spectral | 0.765 |
-| gmm | 0.745 |
-| agglomerative | 0.717 |
-| k-means | 0.681 |
-| birch | 0.633 |
-| mean-shift | 0.387 |
-| optics | 0.145 |
-| dbscan | 0.078 |
+| spectral | 0.763 |
+| gmm | 0.699 |
+| agglomerative | 0.685 |
+| k-means | 0.655 |
+| birch | 0.618 |
+| mean-shift | 0.417 |
+| optics | 0.196 |
+| dbscan | 0.094 |
 
 DBSCAN and OPTICS at the bottom is not a bug. It's the cost of a
-fixed `eps` across 15 very different dataset geometries. Density
+fixed `eps` across 20 very different dataset families. Density
 methods are exquisitely sensitive to their bandwidth, and a benchmark
 that uses one config across all regimes punishes them for it. That's a
 finding too: **the algorithm that needs the most tuning looks worst in

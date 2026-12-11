@@ -1,7 +1,7 @@
 ---
 title: "Training a Model to Pick the Right Clustering Algorithm"
 subtitle: "Instead of one best algorithm, a model that reads your data and dispatches to the one most likely to win. It's meta-learning, and it climbs straight to the top of the leaderboard."
-series: "Benchmarking 44 Clustering Algorithms, Part 4"
+series: "Benchmarking 61 Clustering Algorithms, Part 4"
 tags: [machine-learning, clustering, meta-learning, automl, data-science]
 ---
 
@@ -65,20 +65,21 @@ version in the registry:
   (run a couple of cheap algorithms, use their results as features),
   and v7 stacks the best of the lot.
 
-The leaderboard, mean ARI across 15 dataset configs:
+The leaderboard, mean ARI across all 140 tasks:
 
 | algorithm | mean ARI |
 |---|---|
-| **learned_router_v7** | **0.877** |
-| learned_router_v5 | 0.867 |
-| learned_router_v3 | 0.867 |
-| learned_router_v4 | 0.860 |
-| learned_router_v1 | 0.816 |
-| spectral (best classical) | 0.765 |
+| **learned_router_v7** | **0.815** |
+| learned_router_v5 | 0.815 |
+| learned_router_v3 | 0.815 |
+| learned_router_v4 | 0.814 |
+| learned_router_v1 | 0.788 |
+| lmm (best single algorithm) | 0.765 |
+| spectral (best classical) | 0.763 |
 
-The top of the board is a clean sweep of routers. v7 beats the best
-single classical algorithm (spectral) by **+0.11 ARI**, a large gap
-in clustering terms. On the training distribution, learning *which*
+The top of the board is a clean sweep of routers. The best of them
+beat the best single algorithm, LMM, by **about 0.05 ARI**, and the
+significance tests say that gap is real. On the training distribution, learning *which*
 algorithm to run genuinely beats running any *one* algorithm.
 
 ## The methodology that makes it self-extending
@@ -96,26 +97,27 @@ the selection layer learns to use it for free.
 
 ## The asterisk
 
-Everything above is true *on the training distribution*. The numbers
-are real, the leave-one-out is honest, the methodology is sound.
+Everything above is true *on the training distribution*, and it's
+more generous than it looks. When a router is scored on a dataset, only
+that exact dataset is left out of its training. Other seeds of the same
+configuration stay in, so the router has usually seen a near-twin.
 
 But a router is a memory. It wins by recognizing that your new dataset
 looks like something it has seen before. So the question that should
 make you nervous is this: **what happens when the data looks like nothing
 it has seen?**
 
-I built a config specifically to answer that: new sample sizes, new
-dimensionalities, new k values, new outlier extremities, and random
-seeds far outside the training range. Then I ran all 43 algorithms on
-it.
+I built two tests to answer that: a set of configurations unlike
+anything in the training grid, and a stricter one that hides an entire
+dataset family from the router while it trains.
 
-The router that ranked #1 on training data dropped 13 ARI points. A
-plain mixture model from the 2000s beat it. That's Part 5, and it's
-the most useful result in the whole series.
+The first time I ran them, the answer looked dramatic. Then I found a
+flaw in the test. The corrected answer is less dramatic and more
+useful. That's Part 5.
 
 Code and live leaderboard: https://github.com/Ashail33/clustbench
 
 ---
 
 *Part 3: "Letting the Analysis Design the Algorithm." Next, Part 5:
-"My Best Model Overfit. A Simpler One Won."*
+"My Best Model Overfit. Then I Checked the Test."*
