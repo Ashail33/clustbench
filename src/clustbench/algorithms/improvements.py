@@ -334,7 +334,7 @@ class Meanshift_robust(Algorithm):
         self.quantile = quantile
 
     def fit_predict(self, X: np.ndarray, k: Optional[int] = None) -> AlgoResult:
-        from sklearn.cluster import MeanShift
+        from .sklearn_extras import _fit_meanshift
 
         if self.bandwidth is not None:
             bw = float(self.bandwidth)
@@ -355,11 +355,10 @@ class Meanshift_robust(Algorithm):
             bw = float(avg_per_point[keep].mean()) if keep.any() else float(avg_per_point.mean())
             if bw <= 0:
                 bw = 1.0
-        ms = MeanShift(bandwidth=bw, bin_seeding=self.bin_seeding)
-        labels = ms.fit_predict(X)
+        labels, retried = _fit_meanshift(X, bw, self.bin_seeding)
         return AlgoResult(
             labels=labels.astype(np.int64),
-            extra={"bandwidth": bw, "trim": self.trim},
+            extra={"bandwidth": bw, "trim": self.trim, "seed_retry": retried},
         )
 
 

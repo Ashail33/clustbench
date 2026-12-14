@@ -1,14 +1,8 @@
-# Canonical config the GitHub Pages workflow runs on every push.
-#
-# Includes all 17 registered algorithms — the four paper-taxonomy ones,
-# every classic baseline and sklearn extra, plus the three research
-# algorithms added in PR #4 (mri, fmm, lmm) — and the same dataset
-# properties Maharaj (2024) varied (outliers, noise, density), plus
-# moons / circles / anisotropic for non-convex coverage. Sized for a CI
-# run of ~10 minutes on an ubuntu-latest GitHub-hosted runner.
-#
-# For bigger sweeps, use configs/benchmark.paper.yaml (the full grid)
-# locally and push the regenerated docs/data/.
+# Canonical Pages benchmark, 61 algorithms on 28 configurations with five seeds.
+# Install the rl extra and provide a training table for learned routers.
+# Strict provenance rejects synthetic substitutes for real datasets.
+# Refuse to publish a benchmark with unexpected failed attempts.
+require_complete: true
 
 datasets:
   # Synthetic regimes

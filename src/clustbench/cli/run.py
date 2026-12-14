@@ -117,6 +117,28 @@ def main() -> None:
         for a in cfg["algorithms"]
     ]
 
+    names = [a.name for a in algos]
+    if not names or len(set(names)) != len(names):
+        raise SystemExit("Configure at least one algorithm and use unique names.")
+    from ..algorithms.base import ALGO_REGISTRY
+    from ..benchmark import REAL_DATASETS, DataSpec, generate_with_provenance
+    from ..datasets import DATASETS
+    for algo in algos:
+        if algo.kind == "python":
+            if algo.entry.lower() == "rl_pipeline":
+                try:
+                    import torch
+                except ImportError as exc:
+                    raise SystemExit("rl_pipeline requires PyTorch. Install clustbench[rl].") from exc
+            ALGO_REGISTRY[algo.entry.lower()](**algo.params)
+    for ds in cfg["datasets"]:
+        if ds["id"] not in DATASETS:
+            raise SystemExit(f"Unknown dataset {ds['id']}")
+        if strict and ds["id"] in REAL_DATASETS:
+            generate_with_provenance(ds["id"], DataSpec(
+                n_samples=ds["n_samples"][0], n_features=ds["n_features"][0],
+                centers=ds["k_targets"][0], compactness=ds["compactness"][0],
+                seed=cfg.get("seeds", [42])[0]), strict=True)
     routers = [a for a in algos if a.kind == "python" and a.entry.lower().startswith("learned_router")]
     mode = cfg.get("router_evaluation", "holdout")
     if mode not in {"holdout", "in_distribution"}:
@@ -124,6 +146,10 @@ def main() -> None:
     holdout = bool(routers) and mode == "holdout"
     if routers:
         path = training_path()
+        from ..training_data import load_training_rows
+        training_rows = load_training_rows()
+        if not training_rows:
+            raise SystemExit("No usable router training rows. Check CLUSTBENCH_ROUTER_TRAINING.")
         manifest["router_training"] = {
             "mode": mode, "path": str(path),
             "sha256": hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None,
@@ -145,6 +171,7 @@ def main() -> None:
         manifest["env"]["isolation"] = {"per_run_fork": True, "memory_budget_gb": mem_gb}
         (outdir / "manifest.json").write_text(json.dumps(manifest, indent=2))
 
+    attempts = []
     rows: List[dict] = []
     for ds in cfg["datasets"]:
         dataset_id = ds["id"]
@@ -165,14 +192,27 @@ def main() -> None:
                     outlier_extremity=float(x), timing_repeats=repeats,
                     default_timeout_s=timing.get("timeout_s"), isolate=isolate,
                     mem_budget_gb=float(mem_gb) if mem_gb else None,
-                    strict_provenance=strict,
+                    strict_provenance=strict, attempts=attempts,
                 ))
 
+    coverage = {}
+    for name in names:
+        statuses = [r["status"] for r in attempts if r["algo"] == name]
+        coverage[name] = {"expected": len(statuses), **{
+            status: statuses.count(status) for status in ("success", "failed", "skipped")}}
+    manifest["coverage"] = coverage
+    (outdir / "manifest.json").write_text(json.dumps(manifest, indent=2))
+    (outdir / "attempts.json").write_text(json.dumps(attempts, indent=2))
     if not rows:
         raise SystemExit("No successful runs. Check skipped/error files in the artifacts directory.")
     df = results_frame(rows)
     write_results(df, outdir)
-    write_summary(df, outdir)
+    write_summary(df, outdir, algos=names)
+    failed = sum(c["failed"] for c in coverage.values())
+    if failed:
+        print(f"WARNING: {failed} failed attempts. See attempts.json and artifacts.")
+        if cfg.get("require_complete", False):
+            raise SystemExit("Incomplete benchmark")
     print(f"Wrote results to {outdir}")
 
 
@@ -212,7 +252,7 @@ def write_results(df: pd.DataFrame, outdir: pathlib.Path) -> None:
         print(f"WARNING: could not write results.parquet ({type(e).__name__}: {e}); results.csv only")
 
 
-def write_summary(df: pd.DataFrame, outdir: pathlib.Path) -> dict:
+def write_summary(df: pd.DataFrame, outdir: pathlib.Path, algos=None) -> dict:
     """Average ranks, Friedman and post-hoc statistics -> ``summary.json``."""
     metrics_list = [
         ("ari", True),
@@ -228,8 +268,8 @@ def write_summary(df: pd.DataFrame, outdir: pathlib.Path) -> dict:
         if metric not in df.columns:
             continue
         quality = metric in {"ari", "nmi", "ari_inliers"}
-        result = cb_stats.summarize(df, metric, higher, posthoc=quality)
-        core = {"average_ranks", "friedman", "n_complete_tasks", "error"}
+        result = cb_stats.summarize(df, metric, higher, posthoc=quality, algos=algos)
+        core = {"average_ranks", "friedman", "n_complete_tasks", "n_configurations", "error"}
         summary[metric] = {k: v for k, v in result.items() if k in core}
         if quality:
             summary[metric]["posthoc"] = {k: v for k, v in result.items() if k not in core}

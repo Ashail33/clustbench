@@ -7,7 +7,7 @@ whether two *particular* algorithms differ. This module adds what Demšar
 
 * :func:`task_matrix` — the (task × algorithm) score matrix every other
   function works on. A task is the full generator identity *including*
-  ``outlier_extremity``; seeds are separate tasks.
+  ``outlier_extremity``; matching seeds are averaged before inference.
 * :func:`friedman` — Friedman χ² over tasks complete for every algorithm.
 * :func:`nemenyi_cd` — the Nemenyi critical difference for average ranks.
 * :func:`pairwise_wilcoxon` — Wilcoxon signed-rank tests between pairs of
@@ -88,6 +88,17 @@ def task_matrix(
     if complete_only:
         M = M.dropna(axis=0, how="any")
     return M
+
+
+def configuration_matrix(tasks: pd.DataFrame) -> pd.DataFrame:
+    """Give each configuration one vote, using identical seeds across algorithms."""
+    # Standardize numerical ties with the browser after averaging.
+    if tasks.empty or "seed" not in tasks.index.names:
+        return tasks.round(12)
+    levels = [k for k in tasks.index.names if k != "seed"]
+    if not levels:
+        return tasks.mean(axis=0).to_frame().T.round(12)
+    return tasks.groupby(level=levels, sort=False).mean().round(12)
 
 
 def average_ranks(M: pd.DataFrame) -> pd.Series:
@@ -229,16 +240,18 @@ def summarize(
     top_k: int = 10,
     n_boot: int = 2000,
     posthoc: bool = True,
+    algos: Optional[Iterable[str]] = None,
 ) -> Dict[str, object]:
     """One-stop summary: ranks, Friedman, Nemenyi CD, Holm-Wilcoxon, CIs.
 
-    Pairwise tests are run between the ``top_k`` algorithms by average rank
-    (all pairs) plus each of the rest against the best, which keeps the
-    number of comparisons, and so the Holm penalty, manageable.
+    Correct across all pairs before selecting comparisons for display.
+    Reporting the top k and the leader against the rest limits output size.
     """
-    M = task_matrix(df, metric, higher)
+    tasks = task_matrix(df, metric, higher, algos=algos)
+    M = configuration_matrix(tasks)
     out = {
-        "n_complete_tasks": len(M),
+        "n_complete_tasks": len(tasks),
+        "n_configurations": len(M),
         "average_ranks": [],
         "friedman": friedman(M),
     }
@@ -251,10 +264,9 @@ def summarize(
     cd = nemenyi_cd(M.shape[1], M.shape[0])
     order = list(ranks.index)
     top = order[:top_k]
-    pairs = [(a, b) for i, a in enumerate(top) for b in top[i + 1:]]
-    best = order[0]
-    pairs += [(best, b) for b in order[top_k:]]
-    pw = pairwise_wilcoxon(M, pairs)
+    all_pairs = pairwise_wilcoxon(M[order])
+    pw = [r for r in all_pairs if r["a"] == order[0] or r["b"] in top]
+    out["n_holm_comparisons"] = len(all_pairs)
     out["nemenyi_cd"] = float(cd)
     out["pairwise_wilcoxon_holm"] = pw
     if higher:

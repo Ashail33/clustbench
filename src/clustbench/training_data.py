@@ -106,4 +106,4 @@ def load_training_rows() -> List[Dict[str, Any]]:
     drop = excluded_datasets()
     if drop:
         rows = [r for r in rows if r.get("dataset_id") not in drop]
-    return rows
+    return [r for r in rows if r.get("dataset_source") != "synthetic_fallback"]

@@ -276,7 +276,7 @@ def _candidate_pool(ari_rows: List[Dict[str, float]]) -> List[str]:
     seen: set = set()
     for row in ari_rows:
         seen.update(row.keys())
-    return sorted(a for a in seen if a not in _BLOCKED_ROUTERS_V8)
+    return sorted(a for a in seen if a in base_algos.ALGO_REGISTRY and not a.startswith("learned_router"))
 
 
 def _mean_ari_scores(

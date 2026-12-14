@@ -229,6 +229,7 @@ def run_task(
     isolate: bool = False,
     mem_budget_gb: float | None = None,
     strict_provenance: bool = False,
+    attempts: Optional[list] = None,
 ):
     X, y, dataset_source = generate_with_provenance(
         dataset_id,
@@ -267,7 +268,11 @@ def run_task(
     )
     n_points = int(X.shape[0])
     for cfg in algos:
+        attempt = dict(task_stub, algo=cfg.name, status="started")
+        if attempts is not None:
+            attempts.append(attempt)
         if cfg.max_n is not None and n_points > cfg.max_n:
+            attempt.update(status="skipped", reason="max_n")
             skip_path = artifacts / f"skipped_{cfg.name}__{task_suffix}.json"
             skip_path.write_text(json.dumps({
                 "algo": cfg.name, **task_stub,
@@ -321,6 +326,7 @@ def run_task(
             # One algorithm crashing must not kill the whole run.
             # Write a sentinel JSON so the dashboard knows the algo
             # was attempted on this task and skip the rest.
+            attempt.update(status="failed", reason=type(e).__name__)
             err_path = artifacts / f"error_{cfg.name}__{task_suffix}.json"
             err_path.write_text(json.dumps({
                 "algo": cfg.name, **task_stub,
@@ -380,16 +386,17 @@ def run_task(
         )
         json_path = artifacts / f"metrics_{cfg.name}__{task_suffix}.json"
         json_path.write_text(json.dumps(rec.model_dump(), indent=2, default=float))
+        attempt.update(status="success", run_id=run_id)
         records.append(rec.model_dump())
     return records
 
 
 def average_ranks(df: pd.DataFrame, metric: str, higher=True) -> pd.DataFrame:
-    matrix = _stats.task_matrix(df, metric, higher)
+    matrix = _stats.configuration_matrix(_stats.task_matrix(df, metric, higher))
     if matrix.empty:
         return pd.DataFrame(columns=["algo", "rank"])
     return _stats.average_ranks(matrix).rename("rank").reset_index()
 
 
 def friedman(df: pd.DataFrame, metric: str, higher=True):
-    return _stats.friedman(_stats.task_matrix(df, metric, higher))
+    return _stats.friedman(_stats.configuration_matrix(_stats.task_matrix(df, metric, higher)))

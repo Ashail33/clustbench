@@ -50,7 +50,11 @@ def test_summary_finds_the_real_ordering():
     order = [r["algo"] for r in out["average_ranks"]]
     assert order == ["good", "mid", "bad"]
     pw = {(r["a"], r["b"]): r for r in out["pairwise_wilcoxon_holm"]}
-    assert pw[("good", "bad")]["significant"]
+    # Six independent configurations, despite 18 rows per algorithm.
+    assert pw[("good", "bad")]["p_holm"] == pytest.approx(3 * 2 / 2**6)
+    assert not pw[("good", "bad")]["significant"]
+    larger = stats.summarize(_toy_results(n_cfg=10), "ari")
+    assert all(pair["significant"] for pair in larger["pairwise_wilcoxon_holm"])
     ci = out["bootstrap_ci"]["good"]
     assert ci["ci_low"] <= ci["mean"] <= ci["ci_high"]
     # 6 configurations, each seed of a config resampled together.

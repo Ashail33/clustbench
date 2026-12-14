@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>Clustbench dashboard</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="comparison.js"></script>
 <style>
   :root {
     --bg: #0f1116;
@@ -123,7 +124,22 @@
   </section>
 
   <section class="panel">
-    <h2 id="comparison">Algorithm comparison</h2>
+    <h2 id="comparison">Head-to-head comparison</h2>
+    <p class="hint">Only shared seeds contribute. Each configuration has equal weight within its family. The difference is A minus B. Bars show the size of the difference.</p>
+    <div class="controls">
+      <label>Algorithm A<select id="compare-a"></select></label>
+      <label>Algorithm B<select id="compare-b"></select></label>
+      <label>Metric<select id="compare-metric"></select></label>
+      <button class="toggle" id="export-pairs">Download CSV</button>
+    </div>
+    <p id="compare-count" aria-live="polite"></p>
+    <div style="overflow:auto;max-height:350px">
+      <table id="compare-table"><thead style="position:sticky;top:0;background:var(--panel)">
+      <tr><th>Family</th><th class="num">Configs</th><th class="num" id="compare-left"></th>
+      <th class="num" id="compare-right"></th><th class="num">A − B</th><th>Leader</th></tr>
+      </thead><tbody id="compare-body"></tbody></table>
+    </div>
+    <details><summary style="cursor:pointer;margin-top:18px">All algorithm averages</summary>
     <p class="hint">Each bar averages available runs. Coverage can differ by algorithm. Use the rank tests to compare shared tasks.</p>
     <div class="row">
       <canvas id="chart-ari"></canvas>
@@ -133,6 +149,7 @@
       <canvas id="chart-time"></canvas>
       <canvas id="chart-silhouette"></canvas>
     </div>
+    </details>
   </section>
 
   <section class="panel">
@@ -275,7 +292,7 @@
   <section class="panel">
     <h2 id="rank-tests">Matched task rankings</h2>
     <p class="hint">
-      Each metric uses tasks with a valid score for every algorithm. Repeated scores are averaged before ranking. Ties share a rank and the Friedman test adjusts for them.
+      Each column shows its own coverage. We average matched seeds within each configuration before ranking. Ties share a rank. The Friedman test adjusts for ties.
     </p>
     <div class="row">
       <div>
@@ -300,7 +317,7 @@
                 <th class="num">χ²</th>
                 <th class="num">p-value</th>
                 <th class="num">k</th>
-                <th class="num">n_tasks</th>
+                <th class="num">configs</th>
                 <th>significant</th>
               </tr>
             </thead>
@@ -335,7 +352,7 @@
             </thead>
             <tbody></tbody>
           </table>
-          <p class="rank-note">Lower average rank is better. Wins count task cells where the algorithm ranked first.</p>
+          <p class="rank-note">Lower average rank is better. Wins count configurations where the algorithm ranked first.</p>
         </div>
         <div style="overflow-x:auto">
           <table id="table-rank-when">
@@ -401,6 +418,11 @@
         <input type="number" id="traj-limit" value="20" min="1" max="200" />
       </label>
     </div>
+    <div class="controls">
+      <button class="toggle" id="play-trajectory">Replay</button>
+      <label>Step limit<input id="trajectory-step" type="range" min="1" value="1"></label>
+      <output id="trajectory-progress"></output>
+    </div>
     <canvas id="chart-trajectory" height="120"></canvas>
   </section>
 
@@ -431,8 +453,15 @@ const colorFor = (() => {
   };
 })();
 
-Chart.defaults.color = "#c5cad6";
-Chart.defaults.borderColor = "#262a33";
+if (window.Chart) {
+  Chart.defaults.color = "#c5cad6";
+  Chart.defaults.borderColor = "#262a33";
+} else {
+  for (const c of document.querySelectorAll("canvas")) {
+    c.hidden = true;
+    c.insertAdjacentText("beforebegin", "Chart.js unavailable. Tables are still accessible.");
+  }
+}
 
 async function load() {
   const [results, trajectories, manifest, summary] = await Promise.all([
@@ -477,6 +506,7 @@ function taskKey(r) {
 const RANK_METRICS = [
   ["ari", true],
   ["nmi", true],
+  ["ari_inliers", true],
   ["silhouette", true],
   ["davies_bouldin", false],
   ["wall_time_s", false],
@@ -484,6 +514,7 @@ const RANK_METRICS = [
 ];
 const RANK_METRIC_LABELS = {
   ari: "ARI (higher is better)",
+  ari_inliers: "Inlier ARI (higher is better)",
   nmi: "NMI (higher is better)",
   silhouette: "Silhouette (higher is better)",
   davies_bouldin: "Davies-Bouldin (lower is better)",
@@ -588,8 +619,7 @@ function completeScores(rows, algos, metric) {
   return items;
 }
 
-function computeRankTests(results) {
-  const algos = [...new Set(results.map(r => r.algo))].sort();
+function comparisonBlocks(results, algos, metric) {
   const byTask = new Map();
   for (const r of results) {
     const key = taskKey(r);
@@ -597,13 +627,25 @@ function computeRankTests(results) {
     byTask.get(key).push(r);
   }
 
+  const groups = new Map();
+  for (const rows of byTask.values()) {
+    const scores = completeScores(rows, algos, metric);
+    if (!scores) continue;
+    const key = taskKey({...rows[0], seed: null});
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(scores);
+  }
+  return [...groups.values()].map(seeds => algos.map((algo, i) => ({
+    algo, value: Number(mean(seeds.map(scores => scores[i].value)).toFixed(12))
+  })));
+}
+
+function computeRankTests(results, algos = [...new Set(results.map(r => r.algo))].sort()) {
   const out = {};
   for (const [metric, higher] of RANK_METRICS) {
     const rankRows = [];
     const ranksByAlgo = new Map(algos.map(a => [a, []]));
-    for (const rows of byTask.values()) {
-      const items = completeScores(rows, algos, metric);
-      if (!items) continue;
+    for (const items of comparisonBlocks(results, algos, metric)) {
       const ranks = rankItems(items, metric, higher);
       for (const a of algos) ranksByAlgo.get(a).push(ranks.get(a));
       rankRows.push(ranks);
@@ -614,7 +656,7 @@ function computeRankTests(results) {
       rank: mean(ranksByAlgo.get(algo)),
     })).filter(r => r.rank != null).sort((a, b) => a.rank - b.rank);
 
-    let friedman = { error: "Need 2 complete tasks and 3 algorithms" };
+    let friedman = { error: "Need 2 configurations and 3 algorithms" };
     const n = rankRows.length;
     const k = algos.length;
     // Match scipy.stats.friedmanchisquare's correction for tied ranks.
@@ -638,27 +680,18 @@ function computeRankTests(results) {
         n_tasks: n,
       };
     }
-    out[metric] = { average_ranks: averageRanks, friedman };
+    out[metric] = { average_ranks: averageRanks, friedman, n_configurations: n };
   }
   return out;
 }
 
-function computeDetailedRanks(rows, metric, higher) {
-  const algos = [...new Set(rows.map(r => r.algo))].sort();
-  const byTask = new Map();
-  for (const r of rows) {
-    const key = taskKey(r);
-    if (!byTask.has(key)) byTask.set(key, []);
-    byTask.get(key).push(r);
-  }
+function computeDetailedRanks(rows, metric, higher, algos = [...new Set(rows.map(r => r.algo))].sort()) {
   const ranksByAlgo = new Map(algos.map(a => [a, []]));
   const valuesByAlgo = new Map(algos.map(a => [a, []]));
   const winsByAlgo = new Map(algos.map(a => [a, 0]));
   let completeTasks = 0;
 
-  for (const taskRows of byTask.values()) {
-    const items = completeScores(taskRows, algos, metric);
-    if (!items) continue;
+  for (const items of comparisonBlocks(rows, algos, metric)) {
     completeTasks += 1;
     const ranks = rankItems(items, metric, higher);
     let bestRank = Infinity;
@@ -681,6 +714,7 @@ function computeDetailedRanks(rows, metric, higher) {
 }
 
 function barChart(ctx, labels, values, title) {
+  if (!window.Chart) return;
   return new Chart(ctx, {
     type: "bar",
     data: {
@@ -715,15 +749,21 @@ function render(results, trajectories, manifest, summary) {
   };
   addStat("algorithms", algos.length);
   addStat("tasks", tasks.size);
-  addStat("runs", results.length);
+  addStat("successful runs", results.length);
+  if (manifest.coverage) {
+    for (const key of ["expected", "failed", "skipped"]) {
+      addStat(key, Object.values(manifest.coverage).reduce((n, r) => n + r[key], 0));
+    }
+  }
   addStat("avg ARI", (mean(results.map(r => r.ari)) ?? 0).toFixed(3));
   addStat("avg wall (s)", (mean(results.map(r => r.wall_time_s)) ?? 0).toFixed(3));
 
+  renderComparison(results, manifest);
   // Algo comparison bars
   const byAlgo = groupBy(results, "algo");
   const algoLabels = [...byAlgo.keys()];
   const metricBar = (id, metric, title) => {
-    const values = algoLabels.map(a => mean(byAlgo.get(a).map(r => r[metric])) ?? 0);
+    const values = algoLabels.map(a => mean(byAlgo.get(a).map(r => r[metric])));
     barChart(document.getElementById(id), algoLabels, values, title);
   };
   metricBar("chart-ari", "ari", "mean ARI (higher is better)");
@@ -799,7 +839,9 @@ function render(results, trajectories, manifest, summary) {
   renderTable();
 
   // Dynamic rank tests: computed from currently loaded result rows.
-  const dynamicSummary = computeRankTests(results);
+  const roster = Object.keys(manifest.coverage || {});
+  const expected = roster.length ? roster.sort() : [...algos].sort();
+  const dynamicSummary = computeRankTests(results, expected);
 
   // Per-metric average ranks (cols), per-algo rows.
   (function renderRanks() {
@@ -810,14 +852,7 @@ function render(results, trajectories, manifest, summary) {
       const ranks = (summaryObj[m] && summaryObj[m].average_ranks) || [];
       for (const r of ranks) algos.add(r.algo);
     }
-    const algosSorted = [...algos].sort((a, b) => {
-      const avgRank = (algo) => mean(metrics.map(m => {
-        const ranks = (summaryObj[m].average_ranks) || [];
-        const r = ranks.find(x => x.algo === algo);
-        return r ? r.rank : null;
-      })) ?? Infinity;
-      return avgRank(a) - avgRank(b);
-    });
+    const algosSorted = [...algos].sort();
     const thead = document.querySelector("#table-ranks thead");
     const tbody = document.querySelector("#table-ranks tbody");
     if (!algosSorted.length) {
@@ -825,19 +860,14 @@ function render(results, trajectories, manifest, summary) {
       tbody.innerHTML = `<tr><td>No rankable metrics found in results.json.</td></tr>`;
       return;
     }
-    thead.innerHTML = "<tr><th class=\"num\">#</th><th>algo</th>" + metrics.map(m => `<th class="num">${m}</th>`).join("") + '<th class="num">mean</th></tr>';
-    tbody.innerHTML = algosSorted.map((a, idx) => {
+    thead.innerHTML = "<tr><th>Algorithm</th>" + metrics.map(m =>
+      `<th class="num">${m}<br>${summaryObj[m].n_configurations} configs</th>`).join("") + "</tr>";
+    tbody.innerHTML = algosSorted.map(a => {
       const cells = metrics.map(m => {
-        const ranks = (summaryObj[m].average_ranks) || [];
-        const r = ranks.find(x => x.algo === a);
-        return `<td class="num">${r ? fmt(r.rank, 2) : ""}</td>`;
+        const r = summaryObj[m].average_ranks.find(x => x.algo === a);
+        return `<td class="num ${r?.rank === summaryObj[m].average_ranks[0]?.rank && r ? "best-row" : ""}">${r ? fmt(r.rank, 2) : "—"}</td>`;
       });
-      const meanRank = mean(metrics.map(m => {
-        const ranks = (summaryObj[m].average_ranks) || [];
-        const r = ranks.find(x => x.algo === a);
-        return r ? r.rank : null;
-      }));
-      return `<tr class="${idx === 0 ? "best-row" : ""}"><td class="num"><span class="rank-badge ${idx === 0 ? "first" : ""}">${idx + 1}</span></td><td>${a}</td>${cells.join("")}<td class="num"><b>${fmt(meanRank, 2)}</b></td></tr>`;
+      return `<tr><td>${a}</td>${cells.join("")}</tr>`;
     }).join("");
   })();
 
@@ -888,7 +918,7 @@ function render(results, trajectories, manifest, summary) {
       const metric = metricSel.value;
       const higher = RANK_METRICS.find(([m]) => m === metric)?.[1] ?? true;
       const condition = conditionSel.value;
-      const detailed = computeDetailedRanks(results, metric, higher);
+      const detailed = computeDetailedRanks(results, metric, higher, expected);
 
       orderBody.innerHTML = detailed.ordering.map((r, idx) => `
         <tr class="${idx === 0 ? "best-row" : ""}">
@@ -903,7 +933,7 @@ function render(results, trajectories, manifest, summary) {
         .sort((a, b) => Number(a) - Number(b));
       whenBody.innerHTML = vals.map(v => {
         const subset = results.filter(r => String(r[condition]) === String(v));
-        const ranked = computeDetailedRanks(subset, metric, higher);
+        const ranked = computeDetailedRanks(subset, metric, higher, expected);
         const best = ranked.ordering[0];
         const second = ranked.ordering[1];
         if (!best) {
@@ -975,6 +1005,7 @@ function render(results, trajectories, manifest, summary) {
         };
       }).filter(d => d.data.length > 0);
 
+      if (!window.Chart) return;
       if (paramChart) paramChart.destroy();
       paramChart = new Chart(document.getElementById("chart-param"), {
         type: "line",
@@ -1005,8 +1036,16 @@ function render(results, trajectories, manifest, summary) {
   fillOptions("traj-k", tKSet);
   fillOptions("traj-c", tCSet);
 
-  let trajChart = null;
+  let trajChart = null, playback = null;
+  const scrub = document.getElementById("trajectory-step");
+  const play = document.getElementById("play-trajectory");
+  function pause() {
+    clearInterval(playback);
+    playback = null;
+    play.textContent = "Replay";
+  }
   function renderTrajectory() {
+    pause();
     const a = document.getElementById("traj-algo").value;
     const ds = document.getElementById("traj-dataset").value;
     const k = document.getElementById("traj-k").value;
@@ -1028,6 +1067,30 @@ function render(results, trajectories, manifest, summary) {
       tension: 0.15,
     }));
 
+    if (!window.Chart) return;
+    scrub.max = Math.max(1, ...datasets.map(d => d.data.length));
+    scrub.value = scrub.max;
+    play.disabled = scrub.disabled = Number(scrub.max) <= 1;
+    const progress = document.getElementById("trajectory-progress");
+    const full = datasets.map(d => d.data);
+    const seek = () => {
+      progress.textContent = scrub.value + " / " + scrub.max;
+      datasets.forEach((d,i) => { d.data = full[i].slice(0, Number(scrub.value)); });
+      trajChart.update("none");
+    };
+    progress.textContent = curves.length ? scrub.max + " / " + scrub.max : "No matching curves";
+    scrub.oninput = () => { pause(); seek(); };
+    play.onclick = () => {
+      if (playback) return pause();
+      if (scrub.value === scrub.max) scrub.value = 1;
+      seek();
+      play.textContent = "Pause";
+      playback = setInterval(() => {
+        scrub.value = Number(scrub.value) + 1;
+        seek();
+        if (scrub.value === scrub.max) pause();
+      }, 240);
+    };
     if (trajChart) trajChart.destroy();
     trajChart = new Chart(document.getElementById("chart-trajectory"), {
       type: "line",
@@ -1300,6 +1363,7 @@ load().catch(err => {
     sortableTable(document.getElementById("fastgraph-table"), columns, rows, { key: "ari100", dir: "desc" });
 
     const pts = rows.filter(r => r.ari100 != null && r.t100 != null && r.t100 > 0);
+    if (!window.Chart) return;
     new Chart(document.getElementById("chart-fastgraph"), {
       type: "scatter",
       data: {

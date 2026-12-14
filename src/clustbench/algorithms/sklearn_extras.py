@@ -152,6 +152,19 @@ class Spectral_fast(Spectral):
         self.name = "spectral_fast"
 
 
+def _fit_meanshift(X, bandwidth, bin_seeding):
+    """Retry empty grid seeds with observation seeds at the same bandwidth."""
+    from sklearn.cluster import MeanShift
+
+    try:
+        labels = MeanShift(bandwidth=bandwidth, bin_seeding=bin_seeding).fit_predict(X)
+        return labels, False
+    except ValueError as exc:
+        if not bin_seeding or "No point was within bandwidth" not in str(exc):
+            raise
+    return MeanShift(bandwidth=bandwidth, bin_seeding=False).fit_predict(X), True
+
+
 @register
 class Meanshift(Algorithm):
     """Mean-shift clustering. Bandwidth is estimated if not provided."""
@@ -162,14 +175,13 @@ class Meanshift(Algorithm):
         self.bin_seeding = bin_seeding
 
     def fit_predict(self, X: np.ndarray, k: Optional[int] = None) -> AlgoResult:
-        from sklearn.cluster import MeanShift, estimate_bandwidth
+        from sklearn.cluster import estimate_bandwidth
 
         bw = self.bandwidth or estimate_bandwidth(X, quantile=0.2, n_samples=min(500, len(X)))
         if bw <= 0:
             bw = 1.0
-        ms = MeanShift(bandwidth=bw, bin_seeding=self.bin_seeding)
-        labels = ms.fit_predict(X)
-        return AlgoResult(labels=labels.astype(np.int64), extra={"bandwidth": float(bw)})
+        labels, retried = _fit_meanshift(X, bw, self.bin_seeding)
+        return AlgoResult(labels=labels.astype(np.int64), extra={"bandwidth": float(bw), "seed_retry": retried})
 
 
 @register

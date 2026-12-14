@@ -24,7 +24,10 @@ def main() -> None:
         rows = [json.loads(p.read_text()) for p in sorted((run / "artifacts").glob("metrics_*.json"))]
         df = results_frame(rows)
         write_results(df, run)
-        write_summary(df, run)
+        manifest = run / "manifest.json"
+        config = json.loads(manifest.read_text()).get("config", {}) if manifest.exists() else {}
+        roster = [a["name"] for a in config.get("algorithms", [])]
+        write_summary(df, run, algos=roster or None)
         print(f"{run}: {len(df)} rows")
 
 

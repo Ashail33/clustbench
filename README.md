@@ -132,15 +132,14 @@ Use Python 3.12 in a fresh virtual environment for the pinned setup. The
 companion inverse-pca dependency is pinned by commit in `pyproject.toml`.
 
 ```bash
-python -m pip install -c requirements-research.txt -e '.[test,fast]'
+python -m pip install -c requirements-research.txt -e '.[test,fast,rl]'
 python -m pip check
 python -m pytest -q
 node --test tests/dashboard.test.cjs
 ```
 
 Set `CLUSTBENCH_TEST_DOWNLOADS=1` to include the 20 Newsgroups download.
-The CI matrix runs the offline tests on Linux and macOS. Optional models
-that need PyTorch require a separate installation.
+The `rl` extra installs PyTorch for the full dashboard run.
 
 **Learned routers** use family holdout by default in the CLI. Each dataset
 ID is excluded from training across every seed and setting, including
@@ -150,10 +149,21 @@ intentionally allow overlap. For direct Python use, wrap training and
 prediction in `with clustbench.training_data.hold_out(dataset_id):`.
 These controls apply to future runs. The bundled results predate them.
 
+**Stacked routers** v5 and v7 generate their own training labels by
+evaluating the base routers in up to three family-disjoint inner folds.
+The outer test family stays excluded. Fewer than two training families
+trigger fallback. Historical results cannot establish performance under
+this protocol.
+
 **Comparisons** use the same complete tasks for average ranks, Friedman,
 Nemenyi and paired Wilcoxon tests within each metric. Check
 `n_complete_tasks` before comparing rankings. Duplicate scores are
-averaged per task. Bootstrap intervals and seed spread describe each
+averaged per task. A seed is eligible only when every configured algorithm
+has a score. Eligible seeds are then averaged within each configuration,
+which contributes one observation to the tests. Check `n_configurations`
+for the effective sample size. Configuration means are rounded to 12
+decimal places so browser and Python rankings treat numerical ties consistently. Holm correction covers all pairs before
+the report selects comparisons to display. Bootstrap intervals and seed spread describe each
 algorithm's available data. Undefined scores are missing, and unavailable
 process I/O counters are left blank. Dunn sampling uses the task seed and
 sets `dunn_approximate` when a cluster exceeds 2,000 observations.
@@ -164,6 +174,7 @@ After a run, `runs/demo/` contains:
 | ------------------------------------------------- | -------------------------------------------------------------------------- |
 | `manifest.json`                                   | the config, generation timestamp, Python/platform info                     |
 | `results.parquet` / `results.csv`                 | one row per (algo, dataset, n, d, k, compactness, seed)                    |
+| `attempts.json` | Per-task status for each algorithm. The manifest contains counts by algorithm. |
 | `summary.json`                                    | average ranks per metric and Friedman χ² across algorithms                 |
 | `artifacts/labels_<algo>__<task>.npy`             | predicted labels                                                           |
 | `artifacts/metrics_<algo>__<task>.json`           | the full Record (Pydantic) for that run                                    |

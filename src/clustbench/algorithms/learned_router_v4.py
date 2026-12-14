@@ -255,7 +255,7 @@ def _load_regressors_v4() -> Optional[Dict[str, Any]]:
     seen: set = set()
     for row in rank_rows:
         seen.update(row.keys())
-    seen = {a for a in seen if not a.startswith("learned_router")}
+    seen = {a for a in seen if a in base_algos.ALGO_REGISTRY and not a.startswith("learned_router")}
 
     regressors: Dict[str, Any] = {}
     with warnings.catch_warnings():
@@ -317,11 +317,11 @@ class Learned_router_v4(Algorithm):
 
     def _candidates_pool(self, rank_rows: List[Dict[str, float]]) -> List[str]:
         if self.candidates is not None:
-            return [c for c in self.candidates if not c.startswith("learned_router")]
+            return [c for c in self.candidates if c in base_algos.ALGO_REGISTRY and not c.startswith("learned_router")]
         seen: set = set()
         for row in rank_rows:
             seen.update(row.keys())
-        return [a for a in sorted(seen) if not a.startswith("learned_router")]
+        return [a for a in sorted(seen) if a in base_algos.ALGO_REGISTRY and not a.startswith("learned_router")]
 
     def _dispatch(
         self, algo: str, X: np.ndarray, k: Optional[int]

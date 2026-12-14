@@ -111,6 +111,7 @@ def _fingerprint(X: np.ndarray, k: Optional[int]) -> Dict[str, float]:
 def _regenerate_task(meta: dict):
     """Regenerate the (X, y) pair for one historical task using DataSpec."""
     from ..datasets import DATASETS, DataSpec
+    from ..benchmark import generate_with_provenance, ProvenanceError
 
     gen = DATASETS.get(meta["dataset_id"])
     if gen is None:
@@ -127,7 +128,10 @@ def _regenerate_task(meta: dict):
             noise=int(meta.get("noise", 0) or 0),
             density=float(meta["density"] if meta.get("density") is not None else 1.0),
         )
-        return gen(spec)
+        X, y, _ = generate_with_provenance(meta["dataset_id"], spec, strict=True)
+        return X, y
+    except ProvenanceError:
+        raise
     except Exception:
         return None
 
@@ -257,11 +261,11 @@ class Learned_router(Algorithm):
 
     def _candidates_pool(self, rank_rows: List[Dict[str, float]]) -> List[str]:
         if self.candidates is not None:
-            return [c for c in self.candidates if not c.startswith("learned_router")]
+            return [c for c in self.candidates if c in base_algos.ALGO_REGISTRY and not c.startswith("learned_router")]
         seen: set = set()
         for row in rank_rows:
             seen.update(row.keys())
-        return [a for a in sorted(seen) if not a.startswith("learned_router")]
+        return [a for a in sorted(seen) if a in base_algos.ALGO_REGISTRY and not a.startswith("learned_router")]
 
     def _dispatch(self, algo: str, X: np.ndarray, k: Optional[int]) -> AlgoResult:
         cls = base_algos.ALGO_REGISTRY.get(algo)

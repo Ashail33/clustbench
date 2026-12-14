@@ -24,6 +24,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+rl = ["torch>=2.0"]
 test = ["pytest>=7.0"]
 # lmm_fast / spectral_fast: approximate k-NN graphs and the AMG eigensolver.
 # lmm_fast falls back to exact kNN / plain LOBPCG without them.

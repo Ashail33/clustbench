@@ -94,3 +94,76 @@ def test_real_router_rebuilds_per_fold_and_preserves_task_settings(tmp_path, mon
             _, results, meta = _load_training_data()
             assert meta["n_tasks"] == 3
             assert results == [{"kmeans": expected}] * 3
+
+
+def test_configuration_blocks_and_missing_roster(tmp_path):
+    df = pd.DataFrame([dict(dataset_id=d, seed=seed, algo=a, ari=score)
+                       for d in ("moons", "blobs") for seed in range(5)
+                       for a, score in (("A", .8), ("B", .4), ("C", .1))])
+    out = run.write_summary(df, tmp_path)["ari"]
+    assert out["n_complete_tasks"] == 10
+    assert out["n_configurations"] == out["friedman"]["n_tasks"] == 2
+    missing = run.write_summary(df, tmp_path, algos=list("ABCD"))["ari"]
+    assert missing["n_configurations"] == 0 and not missing["average_ranks"]
+
+
+def test_nested_folds_exclude_both_families(tmp_path, monkeypatch):
+    from clustbench.algorithms import _stacking
+    from types import SimpleNamespace
+    rows = [dict(dataset_id=d, algo="kmeans", ari=.5, k_target=2)
+            for d in ("outer", "a", "b", "c")]
+    path = tmp_path / "training.json"
+    path.write_text(json.dumps(rows))
+    monkeypatch.setenv("CLUSTBENCH_ROUTER_TRAINING", str(path))
+    monkeypatch.delenv("CLUSTBENCH_ROUTER_EXCLUDE_DATASETS", raising=False)
+    monkeypatch.setattr(_stacking, "_regenerate_task",
+                        lambda row: (np.array([row["dataset_id"]]), [0, 0, 1]))
+    monkeypatch.setattr(_stacking, "_fingerprint_v4", lambda X, k: {"x": ord(X[0])})
+    class Probe:
+        def fit_predict(self, X, k):
+            assert {r["dataset_id"] for r in load_training_rows()} == {"a", "b", "c"} - {X[0]}
+            return SimpleNamespace(labels=[0, 0, 1])
+    for v in (3, 6):
+        monkeypatch.setitem(_stacking.ALGO_REGISTRY, f"learned_router_v{v}", Probe)
+    with hold_out("outer"):
+        assert _stacking.cross_fit(6, .02)["n_total"] == 3
+
+
+def test_router_rejects_synthetic_substitution(monkeypatch):
+    import warnings
+    from clustbench.algorithms.learned_router import _regenerate_task
+    def fallback(spec):
+        warnings.warn("synthetic fallback")
+        return np.ones((5, 2)), np.zeros(5)
+    monkeypatch.setitem(benchmark.DATASETS, "iris", fallback)
+    with pytest.raises(benchmark.ProvenanceError):
+        _regenerate_task(dict(dataset_id="iris", n_samples=5, n_features=2, seed=1, k_target=2))
+
+
+def test_attempt_status_survives_total_failure_of_one_algorithm(tmp_path, monkeypatch):
+    from clustbench.algorithms.base import ALGO_REGISTRY
+    class Broken:
+        def fit_predict(self, X, k):
+            raise RuntimeError("intentional")
+    monkeypatch.setitem(ALGO_REGISTRY, "broken", Broken)
+    cfg = {"datasets": [dict(id="blobs", n_samples=[40], n_features=[2], k_targets=[2],
+                             compactness=[1.])],
+           "algorithms": [dict(name="good", entry="kmeans"), dict(name="bad", entry="broken"),
+                          dict(name="capped", entry="kmeans", max_n=10)],
+           "timing": {"warmup": False}, "require_complete": True}
+    config = tmp_path / "cfg.json"
+    config.write_text(json.dumps(cfg))
+    monkeypatch.setattr(sys, "argv", ["clustbench", "--config", str(config), "--out", str(tmp_path)])
+    with pytest.raises(SystemExit, match="Incomplete benchmark"):
+        run.main()
+    attempts = json.loads((tmp_path / "attempts.json").read_text())
+    assert [r["status"] for r in attempts] == ["success", "failed", "skipped"]
+    assert json.loads((tmp_path / "summary.json").read_text())["ari"]["n_complete_tasks"] == 0
+
+
+def test_meanshift_grid_failure_on_inverse_pca(tmp_path):
+    cfg = benchmark.AlgoCfg(name="meanshift_robust", kind="python", entry="meanshift_robust",
+                            params={"trim": .2, "quantile": .2})
+    result = benchmark.run_task("inverse_pca", 400, 50, 5, 1., 4, [cfg], tmp_path)
+    assert len(result) == 1 and np.isfinite(result[0]["metrics"]["ari"])
+    assert result[0]["extra"]["bandwidth"] > 0
