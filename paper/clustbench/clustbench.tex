@@ -23,52 +23,27 @@
 
 \title{\textbf{Clustbench: A Reproducible, Trajectory-Instrumented,\\ Self-Extending Benchmark for Clustering Algorithms}}
 \author{Ashail Maharaj\\\small\url{https://github.com/Ashail33/clustbench}}
-\date{October 2026}
+\date{October 2026 \quad{\small Revised 14 December 2026}}
 
 \begin{document}
 \maketitle
 
 \begin{abstract}
-Clustering algorithms are hard to compare. Published evaluations differ in
-datasets, sample sizes, metrics, hyperparameters and hardware, and few report
-runtime or memory in a reproducible way. We present \emph{Clustbench}, an
-open-source benchmark harness that makes the comparison mechanical. A YAML
-configuration expands into a Cartesian grid of tasks over synthetic,
-real-world, time-series, graph and adversarial datasets with known ground
-truth. Every registered algorithm, whether native Python or any executable
-speaking a four-field JSON protocol, runs on the same data, and each run is
-recorded as one schema-validated row holding external validity (ARI, NMI,
-and inlier-only variants), internal validity and resource use. Clustbench adds
-three things that existing clustering benchmarks do not provide together: a
-\emph{trajectory layer} that logs every step of an iterative algorithm as a
-$(\text{state}, \text{action}, \text{cost}, \Delta\text{cost})$ record;
-machine-readable \emph{algorithm cards} with theoretical predictions; and a
-\emph{self-extending} layer of learned algorithm selectors that retrain on the
-benchmark's own output. We pair each threat to the validity of such a
-benchmark with a control in the harness: post-hoc tests and
-configuration-level confidence intervals, five seeds, repeated timing of the
-algorithm call alone, checked data provenance, inlier-only scoring, run
-isolation with time and memory limits, large-$n$ sweeps, and
-leave-one-dataset-family-out evaluation of the selectors. On the controlled
-release (61 algorithms, 20 dataset families, 140 tasks, 8{,}539 runs) the
-Friedman test rejects equal performance ($\chi^2 = 2700$), yet a Nemenyi
-critical difference cannot separate the top 15 algorithms. The best selector
-beats the best single algorithm, an EM-trained graph-Laplacian mixture, by
-0.05 ARI in-distribution. It loses 0.03--0.07 ARI on held-out dataset
-families, where no selector differs significantly from that algorithm. Two
-wider runs show where the selectors' advantage ends. A run-isolated big-data
-sweep to $n = 200{,}000$, $d = 500$ and $k = 200$ measures each algorithm's
-growth exponents and records 141 runs that hit a limit. An
-every-algorithm-on-every-dataset run (63 algorithms, 36 dataset families,
-11{,}328 runs) finds the selectors at 0.31--0.35 ARI on curved shapes, against
-0.74--0.86 for graph-based methods. On real data they lead only on the
-datasets in their training table; on seven real datasets they have never
-seen, they tie the best single methods. The
-controls also corrected four earlier results: the ``real'' time series had
-silently been synthetic, BIRCH scales quadratically beyond
-$n \approx 3{,}000$ in 10 dimensions, the treatment of injected outliers
-reorders the leaderboard on contaminated data, and an internal validity index
-needed 16\,GB at $d = 500$.
+Clustbench records clustering quality, runtime and, where available,
+the sequence of decisions made during a fit. We use its October archive
+to ask how much the choice of evaluation unit affects algorithm selection.
+The main grid contains 8{,}539 results for 61 algorithms on 28 configurations
+from 20 dataset families. Averaging matched seeds before ranking gives a
+Friedman statistic of 679.46 and a Nemenyi critical difference of 19.38 ranks.
+Thirty-five methods fall within that distance of the leader. A learned
+selector scores 0.815 mean adjusted Rand index (ARI) on familiar data,
+compared with 0.765 for a graph-Laplacian mixture (LMM). Its score falls to
+0.745 when training excludes the evaluated family. On curved shapes in a
+wider sweep, flat micro-cluster graphs score 0.863 and the same selector
+scores 0.350. These contrasts show why it matters which families contribute
+to training and how much weight each receives at evaluation. A separate
+resource study records 530 completions out of 671 scheduled runs, illustrating
+how a leaderboard restricted to successful fits can hide practical limits.
 \end{abstract}
 
 \section{Introduction}
@@ -110,8 +85,7 @@ recommendation into software and keeps the grid cheap to re-run.
   \item \textbf{A benchmark suite} (\S\ref{sec:suite}) of more than thirty
   dataset generators across convex, non-convex, heterogeneous-density,
   outlier-heavy, low-rank high-dimensional, real tabular, time-series, graph
-  and deliberately adversarial regimes, and a registry of 59 algorithm
-  implementations.
+  and deliberately adversarial regimes. The main comparison covers 61 methods.
   \item \textbf{Validity controls} (\S\ref{sec:validity}) for each threat we
   identified in our own earlier results: post-hoc statistics, seed count,
   timing method, data provenance, outlier scoring, run isolation, scale, and
@@ -162,8 +136,8 @@ dataset similarity or learned
 embeddings~\cite{trederTschechlov2023ml2dac,singh2024clams,bakhtyari2025clustrecnet}.
 It is also used for warm-starting in AutoML~\cite{feurer2015efficient}. Clustbench's learned
 routers are instances of this idea. The contribution here is the
-infrastructure that makes them self-extending: the router training set
-\emph{is} the benchmark output, so it grows whenever the benchmark runs.
+infrastructure that lets a subsequent fit use a refreshed results table.
+Publishing a run and updating the training data are separate operations.
 
 \section{Design}\label{sec:design}
 
@@ -185,10 +159,9 @@ algorithms:
   - {name: mine,    kind: external, entry: ./bin/run_my_algo}
 seeds: [1, 2, 3]
 \end{lstlisting}
-A task is uniquely identified by
-$(\text{dataset}, n, d, k, \text{compactness}, \text{outliers}, \text{noise},
-\text{density}, \text{seed})$. Every algorithm sees the identical array for a
-given task.
+A configuration specifies a dataset, $n$, $d$, $k$, compactness, outlier
+count, noise, density and outlier extremity. Adding a seed identifies a
+task. All algorithms receive the same input for that task.
 
 \subsection{Algorithm interface}
 Native algorithms subclass a small abstract base class, register themselves
@@ -225,14 +198,15 @@ harmless, though: a missing row silently drops out of an algorithm's mean.
 Section~\ref{sec:corrections} lists the root causes we found this way.
 
 \subsection{Aggregation}
-For each metric, algorithms are ranked within every task (rank 1 = best,
-ties averaged). Ranks are averaged across tasks, and the Friedman
-statistic is computed over the tasks on which every algorithm produced a
-result~\cite{demsar2006statistical}. Because the Friedman test is nearly
-always significant with dozens of algorithms, the summary also carries
-post-hoc statistics (\S\ref{sec:validity}). The summary is written to
-\code{summary.json} and also recomputed in the browser by the dashboard, so
-adding an algorithm never requires changing analysis code.
+The original report ranked each seed separately. In this revision we
+retain only tasks with a value for every algorithm for the metric in question.
+Within each configuration we average those matched seeds, round to twelve
+decimal places and assign midranks, with rank one best. Each configuration
+then contributes one rank per algorithm to the average and one block to the
+Friedman test~\cite{demsar2006statistical}. Families represented by several
+configurations still carry more weight. The dashboard and the regenerated
+main \code{summary.json} use this convention. Descriptive means elsewhere
+use available rows unless stated otherwise.
 
 \subsection{The trajectory layer}\label{sec:trajectory}
 Iterative clustering algorithms are sequential decision processes. At each
@@ -256,7 +230,7 @@ paper~\cite{clustbenchalgos} trains such a policy. In the current release, 45
 of the 61 benchmarked algorithms emit trajectories, and the in-distribution
 run stores 6{,}300 of them. Figure~\ref{fig:traj} shows three.
 
-\begin{figure}[t]
+\begin{figure}[!tbp]
   \centering
   \includegraphics[width=\linewidth]{trajectories.pdf}
   \caption{Trajectory records for one MDCGen task ($n{=}500$, $d{=}10$,
@@ -274,14 +248,11 @@ a set of mechanism tags (e.g.\ \code{kpp\_init}, \code{graph\_laplacian},
 callables for time and memory complexity in $(n, d, k)$, a hyperparameter
 space, and whether $k$ is an input. Cards serve three purposes.
 \begin{itemize}
-  \item \textbf{Theoretical predictions.} Every result row carries three
-  predicted columns (\code{theoretical\_*}: wall time, memory and an ARI
-  upper bound) next to the measured values. Against the earlier timing
-  method, which included scoring (\S\ref{sec:corrections}), predicted wall
-  time landed within $0.6$--$1.5\times$ of measured for every algorithm, and
-  the deviations were diagnostic: mean shift's ratio of 0.59 showed that its
-  card's $O(n^2)$ is pessimistic for the bin-seeded implementation. The cards
-  have not yet been recalibrated against the corrected timings.
+  \item \textbf{Predictions.} Cards can supply estimates of time and
+  memory and, with a fingerprint, an ARI score. The field name
+  \code{theoretical\_ari\_upper\_bound} describes a heuristic.
+  It provides no mathematical guarantee. The compact dashboard export
+  omits these optional columns.
   \item \textbf{Gap finding.} Given dataset fingerprints (effective
   dimension, convexity, outlier fraction, density skew and similar), the gap
   finder scores every card's predicted ARI upper bound and reports regimes
@@ -298,35 +269,31 @@ estimate. The mutator predicted $0.926$ ARI for its proposed hybrid, which
 actually reached $0.747$ (\S\ref{sec:discussion}).
 
 \subsection{Validity controls}\label{sec:validity}
-An earlier version of this paper listed threats to validity without
-addressing them. Each now has a control in the harness
-(Table~\ref{tab:controls}), switched on in all configurations used below.
+Table~\ref{tab:controls} lists the controls available in the harness.
+Their use varies across experiments.
 
-\paragraph{Statistics.} With $k \approx 50$ algorithms the Friedman test is
-over-powered: it says that \emph{some} algorithms differ, not which. The
-\code{stats} module adds three things on top of it:
-\begin{itemize}
-  \item the Nemenyi critical difference (CD) for average
-  ranks~\cite{demsar2006statistical};
-  \item Wilcoxon signed-rank tests between pairs of algorithms with Holm
-  step-down correction, run between every pair of the top ten and between the
-  best algorithm and every other;
-  \item percentile bootstrap confidence intervals for each mean, resampling
-  dataset \emph{configurations} so that the five correlated seeds of a
-  configuration move together.
-\end{itemize}
+\paragraph{Statistics.} The main comparison uses a Nemenyi critical
+difference (CD) at the 5\% level~\cite{demsar2006statistical}. We apply
+Holm correction to paired Wilcoxon signed-rank tests over all
+$\binom{61}{2}=1{,}830$ pairs before displaying a subset. For marginal
+95\% intervals we average each method's available seeds per configuration
+and resample those configuration means with replacement 2{,}000 times,
+using the 2.5th and 97.5th percentiles. Configurations from the same
+generator can share structure. We therefore treat these calculations as
+exploratory descriptions of this grid. They cannot establish equivalence
+or quantify uncertainty for a new population of families.
 
 \paragraph{Timing.} Only \code{fit\_predict} is timed. Previously the timed
 window also contained label I/O and metric computation, including the
 $O(n^2)$ silhouette. An untimed warm-up call per algorithm absorbs one-off
 costs: the learned selectors train on first use, which had added up to 14\,s
-to the first task. Each run is timed three times and the median is reported
-(all three are kept). BLAS and OpenMP are pinned to one thread through
+to the first task. The main and unseen grids store three timings per result
+and report the median. The larger sweeps lack repeat vectors. The main run limits BLAS and OpenMP threads via
 \code{threadpoolctl}, and the manifest records CPU model, core counts,
 memory, package versions, git commit and a hash of the configuration.
 
-\paragraph{Provenance.} Every row records \code{dataset\_source}
-(\code{real}, \code{synthetic} or \code{synthetic\_fallback}), and with
+\paragraph{Provenance.} The main grid tags each row with its source. Possible values
+include \code{real}, \code{synthetic} and \code{synthetic\_fallback}. With
 \code{strict\_provenance} the harness refuses a real dataset whose loader fell
 back to synthetic data. The UCR loader now downloads the archive's canonical
 zips, verifies a pinned SHA-256, and concatenates the TRAIN and TEST splits.
@@ -342,12 +309,13 @@ as \code{Timeout}, \code{MemoryError} or \code{Killed} rows with the task
 key, so a slow or memory-hungry algorithm appears as a
 did-not-finish result instead of silently disappearing from its mean.
 
-\paragraph{Selector leakage.} All learned selectors read their training table
-through one module, which can exclude dataset families. A
-leave-one-dataset-family-out (LOFO) script retrains every selector without
-the test family, one family at a time.
+\paragraph{Selector leakage.} The October archive includes a separate
+leave-one-dataset-family-out (LOFO) evaluation for seven selectors. The
+ordinary October scores allow related examples in training. Today's
+family exclusions and cross-fitting cannot be applied retroactively to
+the saved predictions.
 
-\begin{table}[t]
+\begin{table}[!tbp]
   \centering\small
   \caption{Threats to validity and the controls now in the harness.}
   \label{tab:controls}
@@ -378,7 +346,7 @@ A static, dependency-free HTML dashboard served from the repository's
 per-algorithm comparisons, a filterable per-task leaderboard, rank and
 Friedman tests computed in the browser, and a trajectory viewer. Further
 panels show the every-dataset run by dataset group, the big-data scaling
-table, graph clustering at $n = 100{,}000$ and the held-out split. A build
+table, graph clustering at $n = 100{,}000$ and the OOD split. A build
 script converts any run directory into dashboard JSON, so refreshing the
 public leaderboard is one command plus a commit.
 
@@ -416,7 +384,7 @@ noise. They fall into six groups.
   designed specifically to break the learned selectors.
 \end{itemize}
 
-\paragraph{Algorithms.} The registry holds 50 implementations. The classical
+\paragraph{Algorithms.} The main grid includes 61 methods. The classical
 baselines are $k$-means with $k$-means++ seeding~\cite{lloyd1982least,arthur2007kmeanspp},
 mini-batch $k$-means~\cite{sculley2010web}, MapReduce-style parallel
 $k$-means~\cite{zhao2009parallel}, BIRCH~\cite{zhang1996birch}, Ward
@@ -438,7 +406,7 @@ method, ten learned selectors and a behaviour-cloned agent.
   variants from 20 dataset families (inverse-PCA restored), seeds
   $\{1,\dots,5\}$, $n \le 1000$, giving 140 tasks.
   \item \emph{Leave-one-family-out} (\code{scripts/router\_lofo.py}): the same
-  140 tasks, with each selector retrained without the family under test.
+  140 tasks for seven selectors, excluding one family at a time.
   \item \emph{Out-of-distribution} (\code{benchmark.unseen.yaml}): seven
   configurations with $(n, d, k)$ tuples, outlier extremities and seeds
   ($100$--$104$) absent from training, e.g.\ MDCGen at $d{=}25, k{=}7$, moons
@@ -453,10 +421,9 @@ method, ten learned selectors and a behaviour-cloned agent.
   $k \in \{3, \dots, 200\}$, plus a $10^5 \times 100 \times 50$ corner; one
   seed, 120\,s and 3\,GB per isolated run, 61 algorithms.
   \item \emph{Every dataset} (\code{benchmark.shapes.yaml}): every dataset
-  generator. The twenty shape and mixture generators run at $n = 2000$, both
-  in their native two or three dimensions and padded to $d = 10$ (rings and
-  spirals also at two values of $k$). Every real dataset runs at close to
-  native size. Three seeds, isolated runs, 63 algorithms, 180 tasks.
+  generator. The shape and mixture tests use $n=2000$ with native and
+  padded dimensions. Real datasets vary in size, reaching 2{,}310 rows
+  for Segment. Three seeds yield 180 tasks per method for 63 algorithms.
 \end{itemize}
 
 \section{Results}\label{sec:results}
@@ -469,51 +436,37 @@ dataset loaded as real data: 2{,}135 in-distribution rows are \code{real}
 and none is a fallback.
 
 \subsection{Overall leaderboard}
-The in-distribution run covers 61 algorithms on 140 tasks, giving 8{,}539
-result rows. Over the 139 tasks every algorithm completed, the Friedman test
-gives $\chi^2 = 2700$ ($p < 10^{-300}$). Figure~\ref{fig:ranks} shows average
-ranks and Figure~\ref{fig:ci} adds confidence intervals.
-\begin{itemize}
-  \item \textbf{Nemenyi cannot separate the top of the board.} The CD is 8.7
-  ranks, and fifteen algorithms are within one CD of the best:
-  \begin{itemize}
-    \item seven learned selectors;
-    \item LMM and spectral clustering;
-    \item the tri-basis mixtures TBMM and TBMM-FL;
-    \item the micro-cluster-graph variants \code{lmm\_mcg\_dual} and
-    \code{lmm\_mcg};
-    \item AURA-v3 and PWCC with diverse bases.
-  \end{itemize}
-  \item \textbf{Pairwise tests are sharper.} Holm-corrected Wilcoxon tests
-  distinguish 76 of the 96 pairs tested.
-  \begin{itemize}
-    \item The best selector beats LMM by 0.051 ARI (Holm $p = 2\times10^{-4}$)
-    and the best micro-cluster variant by 0.047 ($p_\text{Holm} = 1\times10^{-4}$).
-    \item Selector v3 beats selector v1 ($p_\text{Holm} = 0.003$).
-    \item LMM and spectral clustering are indistinguishable
-    ($p_\text{Holm} = 1$).
-  \end{itemize}
-  \item \textbf{Intervals are wide.} Configuration-level 95\% bootstrap
-  intervals are about $\pm 0.09$ ARI. For example, the best selector scores
-  0.815 [0.727, 0.894] and LMM 0.765 [0.661, 0.857]. Most of this width
-  is \emph{between-configuration} variability, so twenty families are not
-  enough to rank closely matched algorithms with confidence.
-  \item \textbf{Seed variability is moderate but uneven.} The mean
-  across-seed standard deviation of ARI within a configuration is 0.045 for
-  LMM, 0.081 for $k$-means and 0.144 for auto-$\varepsilon$ DBSCAN.
-\end{itemize}
+This revision uses the October results at commit \code{1932d58}.
+The later live benchmark uses different selector training rules.
+Of $61\times140=8{,}540$ scheduled fits, 8{,}539 have a result.
+The missing row is \code{meanshift\_robust} on inverse PCA
+($n=400$, $d=50$, $k=5$, seed 4). Matching removes that seed for all
+methods, leaving 27 configurations with five seeds and one with four.
 
-\begin{figure}[t]
+\paragraph{Rank and uncertainty.} Across the 28 blocks, the Friedman
+statistic is 679.46 (60 degrees of freedom, nominal $p<10^{-100}$).
+Routers v3, v5 and v7 share the best average rank of 12.70.
+LMM averages 17.96. With a CD of 19.38, 35 algorithms including the
+leaders fall within one CD of first place (Figure~\ref{fig:ranks}).
+The original seed-level CD of 8.7 understated this uncertainty.
+
+\paragraph{A paired comparison.} Router v3 averages 0.815 ARI
+(95\% bootstrap interval 0.721--0.895) and LMM 0.765
+(0.663--0.853). Their matched configuration differences have mean
+0.0502 and median 0.0008. Six blocks have zero difference. The nominal
+signed-rank $p=0.0335$ becomes 1.00 after Holm adjustment. A positive
+mean gap on this grid provides little evidence of a consistent advantage
+across families. Figure~\ref{fig:ci} separates the mean scores from the ranks.
+
+\begin{figure}[!tbp]
   \centering
   \includegraphics[width=0.55\linewidth]{rank_bars.pdf}
-  \caption{Average ARI rank over the in-distribution split (139 complete
-  tasks). Red bars are learned selectors, which are trained on benchmark
-  results (task-level leave-one-out); green bars are the micro-cluster-graph
-  methods of the companion paper.}
+  \caption{Mean ARI rank over 28 configurations using 139 matched tasks.
+  Red denotes historical selectors and green denotes micro-cluster graphs.}
   \label{fig:ranks}
 \end{figure}
 
-\begin{figure}[t]
+\begin{figure}[!tbp]
   \centering
   \includegraphics[width=\linewidth]{ci_forest.pdf}
   \caption{Left: mean ARI with 95\% bootstrap intervals that resample dataset
@@ -541,7 +494,7 @@ non-selectors, 35 different algorithms are best on at least one family.
   0.36 ARI, and on Trace the best reaches 0.66.
 \end{itemize}
 
-\begin{figure}[t]
+\begin{figure}[!tbp]
   \centering
   \includegraphics[width=\linewidth]{heatmap.pdf}
   \caption{Mean ARI over five seeds for each dataset family (rows) and
@@ -558,8 +511,9 @@ Restricted to inliers, the picture changes:
   \item LMM rises from 0.733 to 0.990 and spectral from 0.723 to 0.989, while
   GMM falls from 0.702 to 0.668. The micro-cluster graph methods rise less
   (\code{lmm\_mcg} from 0.729 to 0.937).
-  \item On these tasks the inlier-only ranking is led by LMM and spectral
-  ($\chi^2 = 380$), whereas the plain-ARI ranking is led by the selectors.
+  \item Across the three contaminated configurations, LMM and spectral
+  lead by mean inlier ARI. Several selectors share the highest plain
+  mean ARI (0.905).
 \end{itemize}
 Which convention is right depends on the application. A benchmark should
 report both, because the choice decides the winner on contaminated data.
@@ -574,7 +528,7 @@ wrong data assumptions. Because the harness runs originals and variants side
 by side, it can test whether a diagnosed fix helps. Table~\ref{tab:fixes}
 reports five one-line fixes from the round in which they were introduced.
 
-\begin{table}[t]
+\begin{table}[!tbp]
   \centering
   \caption{Diagnosed one-line fixes, mean ARI over the 16-task demonstration
   sweep (round 2 snapshot, before the validity controls).}
@@ -613,12 +567,12 @@ Figure~\ref{fig:scaling} shows the large-$n$ sweep. Above $n = 3{,}000$ on
 \end{itemize}
 Capped runs (Ward and robust mean shift above $10^4$, OPTICS above
 $3\cdot10^3$, quadratic methods above $3\cdot10^4$) are logged as skips.
-Across the 5{,}694 in-distribution runs longer than 10\,ms, the median
-coefficient of variation of the three timing repeats is 5.4\% (90th
-percentile 15.6\%). Differences in wall time below about $1.3\times$ should
-therefore not be read as real.
+Among 7{,}431 main-grid rows with median time above 10\,ms, the median
+coefficient of variation (population standard deviation of three repeats
+divided by their mean) is 5.4\%, with a 90th percentile of 16.4\%.
+Small timing differences deserve caution.
 
-\begin{figure}[t]
+\begin{figure}[!tbp]
   \centering
   \includegraphics[width=\linewidth]{scaling.pdf}
   \caption{Wall time (fit\_predict only, one thread) against $n$ for the
@@ -636,7 +590,7 @@ log--log growth exponent in $n$, $d$ and $k$.
 \begin{itemize}
   \item \textbf{Nineteen algorithms finish $n = 200{,}000$.}
   \begin{itemize}
-    \item Fast and exact: mini-batch $k$-means (3.6\,s, ARI 1.00), Trident
+    \item Examples include mini-batch $k$-means (3.6\,s, ARI 1.00), Trident
     (3.4\,s, 1.00) and GMM (2.8\,s, 0.96).
     \item The micro-cluster graph method \code{mcg\_cf}: 1.1\,s, 1.00.
     \item Slower but complete: $k$-means and FMM (28--37\,s).
@@ -667,7 +621,7 @@ log--log growth exponent in $n$, $d$ and $k$.
 The sweep uses one seed per configuration, so it measures cost, not small
 differences in accuracy.
 
-\begin{figure}[t]
+\begin{figure}[!tbp]
   \centering
   \includegraphics[width=\linewidth]{bigdata_axes.pdf}
   \caption{Big-data sweep: wall time (\code{fit\_predict}, one thread) against
@@ -681,9 +635,9 @@ differences in accuracy.
 \subsection{Every algorithm on every dataset}\label{sec:shapes}
 The every-dataset run asks a practitioner's question: on data of a given
 \emph{kind}, which methods work? It runs 63 algorithms on all 36 dataset
-generators, 11{,}328 runs in total. Only 12 did not finish, all of them mean
-shift on the 64-dimensional Digits and 50-dimensional Olivetti faces; they
-count as ARI 0. Figure~\ref{fig:shapes} summarises it by dataset group.
+generators, giving 11{,}340 attempts. There are 11{,}328 completed fits
+and 12 failures in the mean-shift family. We score each failure as zero
+for this sweep. Figure~\ref{fig:shapes} summarises results by group.
 \begin{itemize}
   \item \textbf{Curved shapes split the field.} On moons, circles, rings,
   spirals, the S-curve and the Swiss roll:
@@ -694,8 +648,7 @@ count as ARI 0. Figure~\ref{fig:shapes} summarises it by dataset group.
     v7, v8) 0.31--0.35.
     \item Circles are 0.00 for $k$-means, GMM and selector v3.
   \end{itemize}
-  The selectors were trained on families where a centroid method is often
-  right, and they keep choosing one here.
+  Router v3 scores 0.350 over these tasks.
   \item \textbf{Mixtures favour full-graph mixture models.} On mixed shapes,
   density bridges, nested and heavy-tailed mixtures, TBMM, LMM and spectral
   clustering lead (0.78--0.79).
@@ -706,11 +659,11 @@ count as ARI 0. Figure~\ref{fig:shapes} summarises it by dataset group.
   Over all fourteen real datasets the best selector leads (0.49 against 0.40
   for GMM, the best single method). Seven of them (Iris, Wine, Breast Cancer,
   Digits, ECG200, Trace, karate) are in the selectors' training table, at
-  other sizes and dimensions; there the selectors score 0.68 against 0.52.
+  various sizes and dimensions. There v1 averages 0.686 and GMM 0.518.
   On the seven they have never seen (E.~coli, Glass, Yeast, Vehicle, Segment,
-  Olivetti faces, 20 Newsgroups) they score 0.30, level with the best single
-  methods (0.30, streaming coresets). This is the leave-one-family-out result
-  of \S\ref{sec:ood} on real data.
+  Olivetti faces, 20 Newsgroups) the best router (v8)
+  averages 0.301 and streaming coresets average 0.296. Different methods
+  lead in each subset, so these are descriptive maxima.
 \end{itemize}
 The overall order depends on the mix of dataset kinds. Over all 180 tasks the
 micro-cluster method \code{lmm\_mcg\_dual} leads (0.686), and the best
@@ -718,53 +671,41 @@ selector ranks 16th (0.580). That reverses the in-distribution ranking. A
 benchmark's headline winner is a statement about its dataset mix, so we
 report both splits and the per-group view.
 
-\begin{figure}[t]
+\begin{figure}[!tbp]
   \centering
   \includegraphics[width=0.75\linewidth]{shapes_groups.pdf}
-  \caption{Every-dataset run: mean ARI by dataset group (runs that did not
-  finish count as 0) for representative algorithms. Bold marks the best value
-  per group. Rows are classical baselines, graph and mixture methods, the
-  micro-cluster graph family and the best learned selector.}
+  \caption{Mean ARI by group for selected methods, including router v3.
+  Each scheduled task has equal weight and failed fits receive zero.}
   \label{fig:shapes}
 \end{figure}
 
 \subsection{Generalisation of the learned selectors}\label{sec:ood}
-The selectors are trained on benchmark results. Their in-distribution
-scores drop only an exact fingerprint match, so sibling seeds of the same
-configuration stay in the training set. Two stricter evaluations measure the
-cost of that leakage.
+The October main scores can reuse information from sibling seeds.
+Separate evaluations address two distinct questions.
 
-\paragraph{Leave one dataset family out.} Retraining each selector without the
-family under test lowers its mean ARI over the same 140 tasks:
+\paragraph{Leave one dataset family out.} The archive reports seven
+selectors on the original 140 tasks. Selected changes in mean ARI follow.
 \begin{itemize}
   \item v1 from 0.788 to 0.728, and v3, v5 and v7 from 0.815 to 0.745;
   \item v8 from 0.808 to 0.748;
-  \item v4, the most robust, from 0.814 to 0.784.
+  \item v4, with the highest LOFO mean, from 0.814 to 0.784.
 \end{itemize}
-The losses are concentrated in families whose winner is unusual. When moons
-is held out, v3 can no longer learn to dispatch to \code{louvain\_knn} and
-loses 0.70 ARI there; the karate graph costs 0.32. Against LMM and spectral
-clustering on the same 140 tasks, no LOFO selector differs significantly
-(paired Wilcoxon, Holm $p \ge 0.07$). Their mean differences range from
-$-0.037$ to $+0.020$.
+The v3 loss on moons alone is about 0.70 ARI. The v4 mean of 0.784
+exceeds LMM's 0.765 by 0.019. These are exploratory comparisons.
+For stacked selectors v5 and v7, the archive does not establish that
+every training prediction in the stack was independently cross-fitted.
 
 \paragraph{Unseen configurations.} On the out-of-distribution split
 (Figure~\ref{fig:ood}), the four micro-cluster graph methods lead by mean ARI
-(0.890--0.925). They are followed by TBMM (0.869), spectral clustering
+(0.890--0.925). They are followed by TBMM (0.869), \code{tbmm\_fl} (0.867), spectral clustering
 (0.860), LMM (0.858), \code{louvain\_knn} (0.846) and selectors v3, v5 and v7
-(0.845). None of the differences among these is significant after Holm
-correction, and with 35 tasks the CD is 17.6 ranks.
-These seven configurations are on average easier than the in-distribution
-families (most algorithms sit above the diagonal in Figure~\ref{fig:ood}), so
-the split tests transfer of the dispatch rule rather than difficulty.
+(0.845). Six of the seven families also occur in the main grid.
+The micro-cluster graph developers used this split to select settings
+and used curved shapes to develop the dual basis~\cite{clustbenchalgos}.
+Those results describe development performance. An independent test would
+freeze the methods before evaluating them on new families.
 
-\paragraph{Summary.} In-distribution, the best selector is significantly
-better than any single algorithm. On families or configurations it has not
-seen, it is statistically tied with LMM and spectral clustering. Its
-advantage comes from having seen a family's winner, which is exactly what LOFO
-removes.
-
-\begin{figure}[t]
+\begin{figure}[!tbp]
   \centering
   \includegraphics[width=0.5\linewidth]{ood_scatter.pdf}
   \caption{Mean ARI in-distribution vs.\ on the out-of-distribution split for
@@ -774,14 +715,12 @@ removes.
 \end{figure}
 
 \subsection{The self-extending loop}
-Clustbench's learned selectors read the committed results table when first
-used, so adding an algorithm and re-running the benchmark retrains them with
-no code change. In the development history~\cite{clustbenchalgos}, adding the
+A fresh training process can use an updated results table. In the
+development history~\cite{clustbenchalgos}, adding the
 graph-community algorithm \code{louvain\_knn} after the karate graph exposed
 a gap was enough for every fingerprint selector to dispatch to it there on
-the next run, raising the best selectors' mean ARI by 0.03--0.04. The LOFO
-result above is the other side of the same mechanism: a selector can only
-dispatch to a family's winner if it has seen that family.
+the next run, raising the best selectors' mean ARI by 0.03--0.04.
+The family exclusions show how sensitive that gain can be to the training set.
 
 \section{Corrections to earlier results}\label{sec:corrections}
 The controls changed or invalidated several results reported in an earlier
@@ -799,10 +738,8 @@ draft of this paper and in the repository's analysis notes.
   the broader grid.} The earlier draft reported that the top selectors lost
   0.11--0.13 ARI on unseen configurations and that the simplest selector
   generalised best. Trained on the five-seed grid with inverse-PCA restored,
-  v3 scores 0.845 on the unseen split, level with LMM, and v1 no longer
-  leads.
-  The robust conclusion is the LOFO one: selectors are tied with the best
-  single algorithms on unseen families.
+  v3 scores 0.845 on the unseen split against 0.858 for LMM.
+  Neither this split nor the LOFO evaluation establishes equivalence.
   \item \textbf{Silent failures.} Missing rows drop out of an algorithm's mean,
   so we root-caused every logged failure:
   \begin{itemize}
@@ -840,47 +777,37 @@ task is a single command, and sharded sweeps merge with one script. The
 controlled rerun reported here took about two hours on four cores. Most of the
 corrections above were found by the controls themselves: provenance tags,
 failure logs that are now read rather than counted, and stricter splits.
-
-\paragraph{Learning beats predicting from biases, within distribution.}
-Card-based predictions order candidate mutations but are not calibrated: the
-mutator's top proposal was predicted at 0.926 ARI and measured at 0.747.
-Selectors trained on measured results outperform both bias arithmetic and
-every single algorithm, but only on families they have seen.
+\paragraph{Predicted and observed gains.} The mutator's top proposal
+had a predicted ARI of 0.926 and achieved 0.747 in its introduction round.
+The selector results show a related risk. A score obtained on familiar
+families can overstate performance when the family changes.
 
 \paragraph{Residual threats.}
 \begin{itemize}
   \item \emph{Breadth.} Twenty families and seven unseen configurations give
-  wide intervals. Most conclusions about closely matched algorithms are not
-  significant, and more families, not more seeds, would tighten them.
+  limited evidence about transfer. Additional seeds cannot represent new families.
   \item \emph{Scale.} The big-data sweep reaches $n = 200{,}000$ on one
-  generator with one seed on a single machine, and distributed algorithms
-  run with one worker. The every-dataset run stays at $n = 2000$.
-  \item \emph{Timing.} Runs share one machine; median-of-3 timing still
-  varies by 5--16\%.
+  generator with one seed. The wider suite reaches 2{,}310 observations.
+  \item \emph{Timing.} Runs share a machine and repeated timings vary.
   \item \emph{Hyperparameters.} Algorithms run at fixed, hand-chosen
   settings; a tuned comparison would change some rankings.
-  \item \emph{Unseen split.} Its configurations are synthetic and easier than
-  the in-distribution families.
+  \item \emph{Unseen split.} Its configurations are synthetic and six generators
+  also occur on the main grid.
   \item \emph{CI cost.} The public dashboard workflow re-runs the controlled
   configuration, now 61 algorithms, on every push to the main branch. The
   big-data and every-dataset results are committed rather than re-run.
 \end{itemize}
 
 \section{Conclusion}
-Clustbench turns ``which clustering algorithm should I use?'' into a
-reproducible, re-runnable measurement. It records full resource usage and the
-step-by-step optimisation trajectory, ships theoretical predictions next to
-measurements, and feeds its own output to selectors that improve when the
-registry grows. Adding validity controls changed what we can claim. Learned
-selection is significantly better than any single algorithm on families it
-has seen, and statistically tied with the best graph-Laplacian methods on
-families it has not. The every-dataset run makes the same point at a glance:
-selectors lead on real data they were trained on, tie on real data they were
-not, and fail on curved shapes, where graph-based methods are best. Big-data
-runs need isolation as much as statistics: one memory-hungry metric was
-enough to lose a shard. Four earlier results were artefacts of silent data
-fallbacks, small $n$, missing rows and an unbounded metric. Future work is more dataset families,
-tuned-hyperparameter comparisons, larger-$n$ distributed runs, importing
+The strongest evidence for using Clustbench comes from comparisons
+whose interpretation changes when the evaluation changes. Removing sibling
+seeds from the unit of analysis widens the critical difference. Excluding
+whole families from training lowers the leading historical router's score.
+Scoring only inliers reverses the order of methods on contaminated data.
+Reporting unsuccessful fits exposes limits that successful timings alone
+hide. A useful next test would reserve whole families before development,
+freeze all selection rules and compare methods under a common tuning budget.
+Other priorities include larger distributed runs, importing
 external dataset batteries such as Gagolewski's~\cite{gagolewski2022framework},
 and using the trajectory corpus to train components inside algorithms.
 
@@ -888,7 +815,8 @@ and using the trajectory corpus to train components inside algorithms.
 initial scaffold was written by the author. The algorithm implementations,
 experiments, analysis scripts and drafts of this paper were produced with an
 AI coding assistant (Claude Code), directed and reviewed by the author, who
-takes responsibility for the content.
+takes responsibility for the content. Codex assisted with the December
+reanalysis, numerical checks and revision of the text.
 
 \paragraph{Availability.} Code, configurations, committed results, the live
 dashboard (\url{https://ashail33.github.io/clustbench/}) and the scripts that
@@ -898,9 +826,14 @@ regenerate every figure in this paper are at
 \bibliographystyle{unsrtnat}
 \bibliography{../references}
 
+\clearpage
 \appendix
 \section{Record schema}\label{app:schema}
-\begin{table}[h]
+The full run table flattens the metric bundle into columns. The
+dashboard snapshot retains a subset. Its trajectory JSON groups steps by
+task and algorithm and includes the step index, cost, cost change and
+acceptance indicator. State and action payloads belong to the full logs.
+\begin{table}[htbp]
   \centering\small
   \resizebox{\linewidth}{!}{%
   \begin{tabular}{ll}
@@ -913,10 +846,15 @@ regenerate every figure in this paper are at
     \code{wall\_time\_s}, \code{rss\_delta\_mb} & wall-clock time, memory delta \\
     \code{cpu\_user\_s}, \code{cpu\_system\_s}, \code{read\_bytes}, \code{write\_bytes} & CPU and I/O \\
     \code{ari}, \code{nmi} & external validity \\
-    \code{silhouette}, \code{davies\_bouldin}, \code{dunn}, \code{compactness}, \code{separation} & internal validity \\
+    \code{silhouette}, \code{davies\_bouldin}, \code{dunn} & internal validity \\
     \code{n\_clusters\_found}, \code{extra} & output cardinality, algorithm extras \\
     \code{n\_steps}, \code{trajectory\_path} & trajectory length and Parquet path \\
-    \code{theoretical\_*} & card-based predictions (wall time, RSS, ARI bound) \\
+    \code{metric\_compactness}, \code{separation} & internal scores in the full table \\
+    \code{ari\_inliers}, \code{nmi\_inliers} & scores after removing injected outliers \\
+    \code{dataset\_source}, \code{dataset\_domain} & data provenance and domain \\
+    \code{outlier\_extremity} & outlier generator setting \\
+    \code{wall\_time\_repeats} & individual timings when repeated \\
+    \code{labels\_path} & path to predicted labels \\
     \bottomrule
   \end{tabular}}
 \end{table}

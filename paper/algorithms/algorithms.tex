@@ -23,60 +23,34 @@
 \title{\textbf{Synthesising Clustering Algorithms from Benchmark Failure Modes:}\\
 \large Basis Mixtures, Region-Adaptive Pipelines, Learned Routers,\\ a Behaviour-Cloned Agent and Micro-Cluster Graphs}
 \author{Ashail Maharaj\\\small\url{https://github.com/Ashail33/clustbench}}
-\date{October 2026}
+\date{October 2026 \quad{\small Revised 14 December 2026}}
 
 \begin{document}
 \maketitle
 
 \begin{abstract}
-We report twenty-three rounds of algorithm development carried out inside
-Clustbench~\cite{clustbenchharness}, a benchmark harness that re-ranks every
-candidate against a registry of clustering algorithms on every run. The
-algorithms were not designed up front; each round started from a failure mode
-the previous round's benchmark exposed. We contribute
-(i) a family of exponential-family mixture models whose component
-log-densities are linear in a shared basis, with random Fourier (FMM), graph
-Laplacian (LMM) and autoencoder (AMM) bases, plus multi-basis and
-transform-feature variants;
-(ii) a physics-inspired method (MRIC);
-(iii) five targeted one-line fixes of classical methods;
-(iv) three composed pipelines, each iterated through a v1 $\to$ v2 $\to$ v3
-cycle;
-(v) a graph-community method, \code{louvain\_knn};
-(vi) ten learned algorithm selectors (\emph{routers});
-(vii) four machine-proposed algorithms;
-(viii) \code{rl\_pipeline}, a behaviour-cloned policy that clusters by
-chaining eight primitive operators; and
-(ix) graph clustering at linear cost: approximate-graph variants of LMM and
-spectral clustering, and \emph{micro-cluster graph} methods (MCG) that build
-the graph on about a thousand $k$-means micro-clusters linked by
-competitive Hebbian edges.
-All results come from a benchmark run with validity controls (five seeds,
-post-hoc tests, real-data provenance checks, timing of the algorithm call
-alone, run isolation). Graph-based methods are the strongest single
-algorithms in-distribution: \code{lmm\_mcg\_dual}, LMM, \code{lmm\_mcg} and
-spectral clustering have mean ARI 0.763--0.769 among 61 algorithms. They
-cluster by connectivity rather than by distance to a centre, and on manifolds
-their eigenvectors are cosine modes along the data. The MCG methods keep
-that accuracy at linear cost. \code{lmm\_mcg\_dual} is
-statistically tied with LMM in-distribution (0.769). On a held-out split the
-four MCG variants have the four highest means (0.890--0.925 against 0.858
-for LMM), though none of the differences survives multiple-comparison
-correction. At $n = 100{,}000$, \code{mcg\_cf} matches LMM's accuracy 54
-times faster. The best routers beat every single algorithm by about 0.05
-ARI in-distribution. Retrained without the dataset family under test, they
-lose 0.03--0.07 and are statistically tied with LMM. On curved shapes they
-choose centroid methods and score 0.31--0.35, against 0.74--0.86 for graph
-methods. Targeted fixes frequently traded the diagnosed failure for a new
-one, and several of our own earlier results did not reproduce.
+We trace 24 rounds of clustering algorithm development in
+Clustbench~\cite{clustbenchharness}. The experiments start from specific
+failures, including centroid methods splitting curved clusters, and test
+changes to the representation, optimisation or selection rule. A mixture
+over a graph-Laplacian basis (LMM) scores 0.765 mean adjusted Rand index
+(ARI) on the October grid. A dual-basis micro-cluster graph scores 0.769.
+At 100{,}000 observations on eleven families, the CF-weighted micro-cluster
+method takes a median 0.74 seconds against 40.10 for LMM, with mean ARI
+0.859 and 0.837 respectively. The speed ratio describes this workload.
+Closely spaced curved arms can be harder to separate on a coarse graph. Learned selection exposes a different limitation. Three
+routers share the highest mean ARI (0.815) on the familiar grid. Router
+v3 falls to 0.745 under family exclusion and scores 0.350 on curved shapes,
+where flat micro-cluster graphs reach 0.863. We distinguish exploratory
+comparisons used to develop the methods from evidence about transfer.
 \end{abstract}
 
 \section{Introduction}
 No clustering algorithm is best on all data~\cite{kleinberg2002impossibility,wolpert1997nfl},
-and the classical families fail in characteristic ways. Centroid methods
-cannot represent non-convex clusters. Mean-based updates are dragged by
-outliers. Density methods depend on a scale parameter. Graph methods pay
-quadratic eigendecomposition costs. A companion paper~\cite{clustbenchharness}
+and the classical families fail in characteristic ways. Nearest-centroid rules
+partition space into convex cells. Mean-based updates are dragged by
+outliers. Density methods depend on a scale parameter. Dense graph representations can
+require quadratic storage. A companion paper~\cite{clustbenchharness}
 describes Clustbench, the harness used here. It runs a registry of algorithms
 on a grid of synthetic, real, time-series, graph and adversarial datasets,
 records quality and cost, and aggregates by average rank and the Friedman
@@ -125,30 +99,33 @@ that last case the right move is to enlarge the benchmark, not the algorithm.
 \subsection{Exponential-family basis mixtures: FMM, LMM, AMM}\label{sec:basis}
 GMMs~\cite{dempster1977maximum} assume Gaussian components. We replace each
 component with an exponential family whose sufficient statistics are a shared,
-fixed basis $\phi:\R^d\to\R^M$:
+fixed feature vector $\phi_i$ for each of the $n$ sample indices.
 \[
-  p(x) = \sum_{k=1}^{K}\pi_k\,p_k(x;\alpha_k),\qquad
-  p_k(x;\alpha_k) \propto \exp\!\big(\alpha_k^\top\phi(x)\big).
+  p(i) = \sum_{k=1}^{K}\pi_k\,p_k(i;\alpha_k),\qquad
+  p_k(i;\alpha_k) \propto \exp\!\big(\alpha_k^\top\phi_i\big).
 \]
-The log-partition function is intractable for a general basis. We sidestep it
-by \emph{self-normalising over the data}:
+Writing $\phi_i=\phi(x_i)$ for the feature vector at observation $i$,
+we normalise over the sample
 \[
-  \log p_k(x_i) = \alpha_k^\top\phi(x_i) - \log\sum_{j=1}^{n}\exp\!\big(\alpha_k^\top\phi(x_j)\big),
+  \log p_k(i) = \alpha_k^\top\phi(x_i) - \log\sum_{j=1}^{n}\exp\!\big(\alpha_k^\top\phi(x_j)\big),
 \]
 which turns $p_k$ into a discrete distribution over the observed points. The
-E-step computes responsibilities $\gamma_{ik}$ as usual. The M-step is
-concave in each $\alpha_k$ and is solved with one damped Newton step,
+E-step computes responsibilities $\gamma_{ik}$. For a fixed basis and
+$N_k=\sum_i\gamma_{ik}$, a ridge-regularised Newton update takes the form
 \[
   \big(\mathrm{Cov}_{q_k}[\phi] + \lambda I\big)\,\Delta\alpha_k
   = \tfrac{1}{N_k}\textstyle\sum_i\gamma_{ik}\phi(x_i) - \mathbb{E}_{q_k}[\phi] - \lambda\alpha_k,
 \]
-where $q_k$ is the softmax of $\alpha_k^\top\phi(x_j)$ over the data. The
-Hessian is a covariance matrix, so EM converges in a handful of outer
-iterations, and every iteration is logged as a trajectory step. The three
-members differ only in $\phi$:
+where $q_k$ is the softmax over observed indices and $\lambda$ is the
+ridge coefficient. The Hessian of the normalised penalised component
+objective is \emph{negative} covariance minus $\lambda I$. A damped step
+approximates the maximiser. Concavity of this subproblem gives no bound
+on the number of mixture iterations. The formula describes a discrete
+model on sample indices, without assuming that a bounded Fourier basis
+defines a normalisable density on $\mathbb{R}^d$. The main basis choices are
 \begin{itemize}
   \item \textbf{FMM} uses random Fourier features~\cite{rahimi2007random},
-  $\phi(x) = [\cos\omega_m^\top x, \sin\omega_m^\top x]_{m=1}^{M}$. The
+  $\phi(x) = [\cos\omega_m^\top x, \sin\omega_m^\top x]_{m=1}^{M}$, giving $2M$ features for $M$ frequencies. The
   frequencies are drawn from a mixture of bandwidths centred on the inverse
   median pairwise distance, so one model resolves both fine and coarse
   structure.
@@ -295,11 +272,11 @@ and then to spectral clustering, if dependencies are missing.
 A router computes a fingerprint of the input, chooses an algorithm from the
 registry, and runs it. It is trained on the benchmark's own results: every
 historical task is regenerated from its specification, fingerprinted, and
-joined with every algorithm's ARI on it. Training happens at import time, so
-a router retrains whenever the results file changes. Table~\ref{tab:routers}
+joined to available scores for eligible candidates. A fresh fit reads
+the training table and can reuse cached estimates. Table~\ref{tab:routers}
 summarises the ten generations.
 
-\begin{table}[t]
+\begin{table}[!tbp]
   \centering\small
   \caption{Learned router generations.}
   \label{tab:routers}
@@ -381,7 +358,7 @@ re-weighting) and an MLP value head (discounted return, $\gamma{=}0.95$) on an
 tiered selector keeps the best non-embedding rollout with silhouette $\ge
 0.40$, or else the best embedding rollout.
 
-\subsection{Graph clustering without the point graph (rounds 19--23)}\label{sec:mcg}
+\subsection{Graph approximations and micro-clusters (rounds 19--24)}\label{sec:mcg}
 LMM and spectral clustering spend almost all their time on the $k$NN graph
 over all $n$ points. Building it exactly costs $O(n^2 d)$: 8.7\,s of LMM's
 11.2\,s at $n = 50{,}000$, $d = 20$. Its eigenvectors then cost
@@ -398,9 +375,10 @@ attacked both costs.
   (PyAMG~\cite{bell2022pyamg}), which needs about six iterations on the same
   data.
   \item \textbf{MCG: a graph on micro-clusters} (\code{mcg}). Fit mini-batch
-  $k$-means with $m = \min(1000, \max(n/10, 10k), n/3)$ centres on a
-  subsample: about ten points per micro-cluster, at least ten per cluster,
-  and never fewer than three points each (round 24).
+  $k$-means on a subsample. Round 24 sets
+  $m_0=\min(1000,\max(\lfloor n/10\rfloor,10k),\lfloor n/3\rfloor)$
+  and $m=\max(k+1,\min(m_0,n-1))$. The cap targets average occupancy.
+  Individual cells may contain fewer than three observations.
   Without the last cap, small data with many clusters got one point per
   micro-cluster: 400 for Olivetti's 400 faces, where \code{lmm\_mcg} scored
   0.02. The cap raises that to 0.37 and leaves larger data unchanged. Each point
@@ -461,14 +439,13 @@ The first blurs boundaries between touching clusters. The second cannot
 separate clusters joined by a bridge.
 
 \section{Results}\label{sec:results}
-
-Unless stated otherwise, numbers come from the controlled benchmark
-rerun~\cite{clustbenchharness}:
+This revision analyses the October archives at commit \code{1932d58}
+described in the companion paper~\cite{clustbenchharness}. The study includes
 \begin{itemize}
   \item an in-distribution split of 61 algorithms on 140 tasks (28 task
   variants from 20 dataset families, seeds 1--5, $n \le 1000$);
-  \item a leave-one-dataset-family-out (LOFO) evaluation of the routers on
-  the same tasks;
+  \item a leave-one-dataset-family-out (LOFO) evaluation of seven routers
+  on the same tasks;
   \item an out-of-distribution (OOD) split of 62 algorithms on 35 tasks with
   unseen $(n,d,k)$, outlier extremities and seeds 100--104;
   \item a large-$n$ sweep up to $n = 50{,}000$, a big-data sweep up to
@@ -482,7 +459,9 @@ assignment) were chosen on the OOD split and a 20k-point development suite,
 with the in-distribution tasks held out. The \code{lmm\_mcg\_dual} basis was
 developed on the curved shapes of the every-dataset run, so its numbers there
 are not held out.
-Only \code{fit\_predict} is timed (median of three runs, one BLAS thread).
+The main and OOD tables report median time over three timed calls to
+\code{fit\_predict}. The graph sweep instead summarises recorded times
+across families and seeds.
 Lineage tables (Tables~\ref{tab:fixes}--\ref{tab:lineage}) come from the
 round in which each version was introduced, on the 16-task demonstration grid
 and before the controls, and are marked as such.
@@ -502,7 +481,7 @@ failures.
   $\Delta$ARI $-0.475$).
 \end{itemize}
 
-\begin{table}[t]
+\begin{table}[!tbp]
   \centering\small
   \caption{Targeted fixes (16-task demonstration grid, round 2).}
   \label{tab:fixes}
@@ -539,7 +518,7 @@ Table~\ref{tab:lineage} follows each pipeline through v1, v2 and v3.
 RAPID v1 was, at the time, the only algorithm in the registry strong on both
 moons (0.85) and circles (0.84).
 
-\begin{table}[t]
+\begin{table}[!tbp]
   \centering\small
   \caption{v1/v2/v3 lineages (16-task demonstration grid, rounds 3--4).
   Per-shape columns are mean ARI. Rank is out of 31.}
@@ -564,39 +543,36 @@ moons (0.85) and circles (0.84).
 \end{table}
 
 \subsection{Final standings}
-Table~\ref{tab:final} places every new algorithm among all 61 (62 OOD), and
-Figure~\ref{fig:heatmap} breaks the results down by dataset family.
-Configuration-level 95\% bootstrap intervals are about $\pm0.09$ ARI, and a
-Nemenyi critical difference cannot separate the top fifteen algorithms
-in-distribution. Read adjacent ranks as ties unless a pairwise test says
-otherwise~\cite{clustbenchharness}. Paired tests below are Wilcoxon
-signed-rank tests with Holm correction~\cite{holm1979simple}. For the MCG
-family the correction covers twelve comparisons: four variants against LMM,
-spectral clustering and router v3.
+Table~\ref{tab:final} groups selected methods by type.
+Figure~\ref{fig:heatmap} shows how their scores vary across families.
+Ranks by overall mean answer a different question from the average
+within-configuration ranks in the companion paper. That analysis retains
+139 tasks shared by all methods, averages seeds within 28 configurations
+and finds 35 methods within one Nemenyi critical difference (19.38)
+of the leader. Similar means alone cannot establish equivalence.
 \begin{itemize}
-  \item \textbf{Graph methods lead among single algorithms, and the MCG
-  family ties them at a fraction of the cost.} \code{lmm\_mcg\_dual} (0.769),
+  \item \textbf{Graph methods lead among non-routers.}
+  \code{lmm\_mcg\_dual} (0.769),
   LMM (0.765), \code{lmm\_mcg} (0.764) and spectral clustering (0.763) rank
-  8th--11th, behind only the routers. No MCG variant differs from LMM or
-  spectral in-distribution (Holm $p \ge 0.42$). OOD, the four MCG variants
+  8th--11th, behind the routers. On the OOD development split the four
+  MCG variants
   have the four highest means (\code{lmm\_mcg} 0.925, \code{mcg\_cf} 0.917,
   \code{lmm\_mcg\_dual} 0.892, \code{mcg} 0.890), ahead of TBMM (0.869),
-  spectral (0.860) and LMM (0.858). None of those gaps survives the
-  correction (smallest Holm $p = 0.12$). By average rank, flat \code{mcg}
-  leads the OOD split.
+  \code{tbmm\_fl} (0.867), spectral (0.860) and LMM (0.858).
+  The seven configurations informed tuning, so a new evaluation is needed
+  to estimate transfer.
   \item \textbf{LMM remains the best full-graph algorithm we built.} It
   solves circles (1.00), its inlier-only ARI on the 15 contaminated tasks is
   0.990, and on the same graph Laplacian it scales far better than spectral
   clustering: a log--log slope of 1.5 against 2.9, and 6\,s against 297\,s at
   $n{=}30{,}000$.
-  \item \textbf{Combining bases neither helps nor hurts; transforms hurt.}
-  TBMM ties LMM in-distribution (0.760, Holm $p = 0.36$) and is strong OOD
-  (0.869), and \code{tbmm\_fl} matches it 5$\times$ faster: the Laplacian
-  block carries the signal. FLHMM's transform features are significantly
-  worse than LMM ($-0.113$), with one genuine win: real ECG200 (0.356, the
-  best of any single algorithm; LMM 0.196). Literal co-EM cycling hurts
-  ($-0.211$ against its own $k$-means start). Computing E-steps from all
-  views helps ($+0.034$) but stays far below LMM. AMM ranks 44th.
+  \item \textbf{Basis choice changes the trade-off.}
+  TBMM averages 0.760 on the main grid and 0.869 on OOD.
+  \code{tbmm\_fl} achieves 0.759 on the main grid at about one fifth
+  of TBMM's median runtime. FLHMM averages 0.652 and scores 0.214 on
+  ECG200. A different variant, \code{flh\_cycle\_product}, achieves
+  the best non-router ECG200 score (0.356 against LMM's 0.196).
+  This local advantage does not carry over to its overall mean.
   \item \textbf{\code{louvain\_knn} closed the gap it was built for.} It is
   the best non-router on the karate graph (0.73), moons (1.00) and Digits
   (0.55), and keeps moons at 1.00 up to $n{=}50{,}000$. It is weak on
@@ -605,14 +581,13 @@ spectral clustering and router v3.
   Density peaks with a bridge won its own mini-grid but ranks 51st of 61.
 \end{itemize}
 
-\begin{table}[t]
+\begin{table}[!tbp]
   \centering\small
-  \caption{Controlled benchmark. Mean ARI with rank by mean ARI
-  in-distribution (61 algorithms) and OOD (62 algorithms); LOFO is the
-  routers' mean ARI when retrained without the family under test. Median wall
-  time (\code{fit\_predict} only) is in-distribution. Groups: basis mixtures,
-  micro-cluster graph methods, other new algorithms, routers, classical
-  baselines.}
+  \caption{October archive. Mean ARI over available tasks and rank among
+  61 methods (62 OOD). Equal means at twelve decimal places share the
+  lowest numerical rank. LOFO gives historical family-exclusion scores.
+  Time is median main-grid fit time in seconds. Only the omitted
+  \code{meanshift\_robust} lacks a main-grid result (139 of 140).}
   \label{tab:final}
   \begin{tabular}{lrrrrrr}
     \toprule
@@ -638,7 +613,7 @@ spectral clustering and router v3.
     \code{aura\_v2} & 0.714 & 20 & -- & 0.832 & 13 & 0.040 \\
     \code{rapid} & 0.702 & 22 & -- & 0.727 & 35 & 0.051 \\
     \code{rapid\_v3} & 0.699 & 27 & -- & 0.726 & 36 & 0.065 \\
-    \code{meta\_clusterer\_v2} & 0.701 & 24 & -- & 0.628 & 51 & 0.084 \\
+    \code{meta\_clusterer\_v2} & 0.701 & 24 & -- & 0.628 & 50 & 0.084 \\
     \code{pwcc\_diverse} & 0.701 & 23 & -- & 0.756 & 25 & 0.069 \\
     \code{mutant\_kmeans\_meta} & 0.719 & 18 & -- & 0.756 & 24 & 0.058 \\
     \code{trident} & 0.725 & 17 & -- & 0.826 & 16 & 0.148 \\
@@ -649,9 +624,10 @@ spectral clustering and router v3.
     \midrule
     \code{learned\_router} (v1) & 0.788 & 7 & 0.728 & 0.808 & 17 & 0.203 \\
     \code{learned\_router\_v2} & 0.792 & 6 & 0.747 & 0.789 & 19 & 0.144 \\
-    \code{learned\_router\_v3} & \textbf{0.815} & \textbf{1} & 0.745 & 0.845 & 12 & 0.109 \\
+    \code{learned\_router\_v3} & \textbf{0.815} & \textbf{1} & 0.745 & 0.845 & 10 & 0.109 \\
     \code{learned\_router\_v4} & 0.814 & 4 & \textbf{0.784} & 0.831 & 15 & 0.235 \\
-    \code{learned\_router\_v7} & 0.815 & 3 & 0.745 & 0.845 & 11 & 0.167 \\
+    \code{learned\_router\_v5} & \textbf{0.815} & \textbf{1} & 0.745 & 0.845 & 10 & 0.163 \\
+    \code{learned\_router\_v7} & \textbf{0.815} & \textbf{1} & 0.745 & 0.845 & 10 & 0.167 \\
     \code{learned\_router\_v8} & 0.808 & 5 & 0.748 & 0.800 & 18 & 0.103 \\
     \midrule
     \code{spectral} & 0.763 & 11 & -- & 0.860 & 7 & 0.027 \\
@@ -662,7 +638,7 @@ spectral clustering and router v3.
   \end{tabular}
 \end{table}
 
-\begin{figure}[t]
+\begin{figure}[!tbp]
   \centering
   \includegraphics[width=\linewidth]{heatmap.pdf}
   \caption{Mean ARI by dataset family (in-distribution) for classical
@@ -708,7 +684,7 @@ micro-cluster cost. That basis gives 0.82 and 0.73 on the S-curve and Swiss
 roll, level with LMM, but it cuts gaps less sharply: 0.863 OOD against
 0.925 for the CF basis. The dual basis keeps most of both.
 
-\begin{figure}[t]
+\begin{figure}[!tbp]
   \centering
   \includegraphics[width=\linewidth]{manifold_eigvecs.pdf}
   \caption{Swiss roll ($n{=}2000$): the first three non-trivial eigenvectors
@@ -719,8 +695,8 @@ roll, level with LMM, but it cuts gaps less sharply: 0.863 OOD against
   \label{fig:manifold}
 \end{figure}
 
-\subsection{Graph accuracy at linear cost}\label{sec:fast}
-Figure~\ref{fig:largen} places every graph method at $n = 100{,}000$, on
+\subsection{Graph accuracy and runtime at scale}\label{sec:fast}
+Figure~\ref{fig:largen} compares selected methods at $n = 100{,}000$, on
 eleven families at $d = 20$ with two seeds.
 \begin{itemize}
   \item LMM scores 0.837 in 40\,s; exact spectral clustering is capped at
@@ -729,11 +705,11 @@ eleven families at $d = 20$ with two seeds.
   time: \code{lmm\_fast} 0.844 in 8.5\,s and \code{spectral\_fast} 0.832 in
   8.9\,s. Without the AMG preconditioner they had scored 0.836 and 0.776,
   because plain LOBPCG did not converge on rings.
-  \item The MCG family is fastest and as accurate: \code{mcg\_cf} 0.859 in
+  \item Among graph methods the lowest median time belongs to \code{mcg\_cf} 0.859 in
   0.74\,s (54$\times$ faster than LMM), \code{mcg} 0.853 in 1.5\,s,
   \code{lmm\_mcg} 0.858 in 2.0\,s and \code{lmm\_mcg\_dual} 0.858 in
   3.3\,s.
-  \item Centroid methods are faster still but score about 0.56 on these
+  \item Mini-batch $k$-means takes 0.67 seconds and scores 0.555 on these
   families.
 \end{itemize}
 On the big-data axes \code{mcg\_cf}'s wall time grows with exponents 0.32,
@@ -744,7 +720,7 @@ which allocates a $(k, M, n)$ array for a basis of size $M$: \code{lmm\_mcg}
 takes 21\,s at $k = 50$, and \code{lmm\_mcg\_dual} ($M = 2k$) runs out of
 memory there, as LMM does at $k = 200$.
 
-\begin{figure}[t]
+\begin{figure}[!tbp]
   \centering
   \includegraphics[width=0.55\linewidth]{largen.pdf}
   \caption{Graph clustering at $n = 100{,}000$ ($d = 20$, eleven families, two
@@ -754,17 +730,17 @@ memory there, as LMM does at $k = 200$.
 \end{figure}
 
 \subsection{Every algorithm on every dataset}\label{sec:every}
-The every-dataset run~\cite{clustbenchharness} covers all 36 generators at
-$n = 2000$, both in their native low dimension and padded to $d = 10$, plus
-every real dataset at close to native size. Figure~\ref{fig:gallery} shows
-the 2-D shapes.
+The wider sweep covers 36 generators, with 180 tasks per method. Of
+11{,}340 attempts, 11{,}328 succeeded. All twelve failures receive zero
+in the task averages. Shape tests use $n=2000$ and real datasets vary
+in size. Figure~\ref{fig:gallery} illustrates six examples.
 \begin{itemize}
   \item \textbf{On curved shapes, every top method is a graph method.}
   Averaged over moons, circles, rings, spirals, the S-curve and the Swiss
   roll, the leaders are \code{mcg} (0.863), \code{lmm\_mcg\_dual} (0.833),
   \code{lmm\_mcg} (0.812), \code{mcg\_cf} (0.803), spectral clustering
-  (0.776) and LMM (0.738). Centroid methods score 0.21--0.26 and routers
-  0.31--0.35.
+  (0.776) and LMM (0.738). Centroid methods score 0.21--0.26 and router v3
+  scores 0.350.
   \item \textbf{Flat MCG is best in two dimensions.} On 2-D moons, 5 rings
   and 5 spirals it scores 0.99, 0.90 and 0.76. The tiered variants score
   about 0.6 on all three, and spectral clustering scores 0.25 on the
@@ -783,69 +759,43 @@ Over all 180 tasks the four MCG variants have the highest means:
 0.665 and LMM 0.659. The best router ranks
 16th (0.580).
 
-\begin{figure}[t]
+\begin{figure}[!tbp]
   \centering
   \includegraphics[width=\linewidth]{shapes_gallery.pdf}
-  \caption{Every-dataset run, seed 1: six 2-D shapes coloured by the ground
-  truth and by seven algorithms, with ARI above each panel (the Swiss roll is
-  shown in its unrolled $x$--$z$ view).}
+  \caption{October illustrations for seed 1. Each panel shows a separate
+  fit and its ARI. The Swiss roll is projected onto the $x$--$z$ plane.}
   \label{fig:gallery}
 \end{figure}
 
-\subsection{Routers: in-distribution gains that do not transfer}
-Figure~\ref{fig:lineage} plots every router generation on three evaluations.
-\begin{itemize}
-  \item \textbf{In-distribution, routers hold the top seven ranks.} The best
-  beats LMM by 0.051 ARI (paired Wilcoxon, Holm $p = 2\times10^{-4}$).
-  \item \textbf{Within the lineage, v3 beats v1} (Holm $p = 0.003$). v2's
-  probe features and v3's switch from rank voting to per-algorithm ARI
-  regression each added roughly 0.02--0.03 ARI when introduced.
-  \item \textbf{Architectural changes helped only when they added a new
-  signal.} v4 used the same features with a different model and overrode v3
-  on 51 of 52 tasks without improving, so the v5 stacker over $\{$v3, v4$\}$
-  degenerated to always-v3. v6's probe signal is different in kind and won
-  exactly one task v3 missed (inverse-PCA, $0.00 \to 0.38$). That was enough
-  for the v7 stacker over $\{$v3, v6$\}$ to take rank 1 in round 8.
-  \item \textbf{Silhouette is a biased probe.} As a probe metric it favours
-  compact wrong answers on non-convex data, and adding a 20\% cost term (v6c)
-  dethroned spectral clustering on close calls where it was correct.
-\end{itemize}
+\subsection{How training overlap affects routing}
+Figure~\ref{fig:lineage} separates three evaluations. The main grid permits
+sibling seeds in training. In this setting seven routers lead by mean ARI.
+The v3, v5 and v7 scores agree on every main-grid task. This agreement
+provides no evidence that stacking improved on v3 in the final archive.
 
-\paragraph{Leave one family out.} Retraining each router without the family
-under test removes the leakage of sibling seeds.
-\begin{itemize}
-  \item v3, v5 and v7 fall from 0.815 to 0.745, v1 from 0.788 to 0.728, and
-  v8 from 0.808 to 0.748.
-  \item v4, whose gradient-boosted regressors interpolate more smoothly, is the
-  most robust: 0.814 to 0.784.
-  \item The losses concentrate where a family's winner is unusual. With moons
-  held out, v3 never learns to send moons-like data to \code{louvain\_knn} and
-  loses 0.70 ARI there; the karate graph costs 0.32.
-  \item Paired against LMM and spectral clustering on the same 140 tasks, no
-  LOFO router differs significantly (Holm $p \ge 0.07$; mean differences
-  from $-0.037$ to $+0.020$).
-\end{itemize}
+\paragraph{Matched comparison.} The v3 advantage over LMM averages 0.0502
+over 28 matched configurations. The median difference is 0.0008.
+A signed-rank test gives nominal $p=0.0335$ and adjusted $p=1.00$ after
+Holm correction over all 1{,}830 pairs~\cite{holm1979simple}.
+The original claim of superiority relied on counting seeds separately.
 
-\paragraph{Unseen configurations.} On the OOD split, v3, v5 and v7 (0.845)
-are level with spectral clustering (0.860), LMM (0.858) and
-\code{louvain\_knn} (0.846), and behind the four MCG variants (0.890--0.925);
-none of these differences survives Holm correction. Typical remaining failures are inverse-PCA at $d{=}150$ (v3 0.72
-against 0.85 for Ward) and outlier extremity 10 (v3 0.74 against 0.92 for
-\code{rl\_pipeline}). v8's richer fingerprint and OOD-triggered ensemble
-again did not help (0.800).
+\paragraph{Family exclusion.} With the evaluated family removed, v3 falls
+from 0.815 to 0.745, including a loss of about 0.70 on moons. Router v4
+falls from 0.814 to 0.784 and has the highest archived LOFO mean. The
+archived v5 and v7 scores require extra caution. The stackers could use
+historical scores that had themselves benefited from related examples.
+Later cross-fitting changes do not validate those earlier predictions.
 
-An earlier version of this paper reported that v3--v7 lost 0.11--0.13 ARI on
-the OOD split and that v1 generalised best. That result came from routers
-trained on a narrower grid (three seeds, no inverse-PCA, synthetic stand-ins
-for the UCR series) and does not reproduce. The robust conclusion is the LOFO
-one: a router's advantage comes from having seen a family's winner.
-
-\begin{figure}[t]
+\paragraph{Configuration shift.} Six of the seven OOD families occur in
+the main grid. Router v3 averages 0.845 on these seven configurations,
+compared with 0.858 for LMM and 0.860 for spectral clustering. The split
+changes both the data mix and the parameter settings. Comparing absolute
+means across these grids cannot isolate the effect of training overlap.
+\begin{figure}[!tbp]
   \centering
   \includegraphics[width=0.55\linewidth]{router_lineage.pdf}
-  \caption{Mean ARI of each router generation in-distribution (task-level
-  leave-one-out), leave-one-family-out (stacked and probe routers v5--v6c not
-  evaluated) and on the OOD split. LMM is shown for reference.}
+  \caption{Historical main, LOFO and OOD scores. The archive has no LOFO
+  results for v6, v6b or v6c. Horizontal lines show LMM.}
   \label{fig:lineage}
 \end{figure}
 
@@ -855,9 +805,7 @@ the benchmark was enough for every
 fingerprint router to start dispatching to it on the karate graph. This
 raised the mean ARI of v3, v4, v5 and v7 by 0.029--0.038, the largest router
 gain since v3, with zero router code changed. Round 15's additions likewise
-lifted v7 from 0.871 to 0.912. The LOFO result above is the
-other side of the same mechanism: a router can only dispatch to a winner it
-has seen.
+lifted v7 from 0.871 to 0.912 on that earlier grid.
 
 \subsection{Machine-proposed algorithms}
 The card mutator predicted 0.926 ARI for \code{mutant\_kmeans\_meta}; it
@@ -917,18 +865,14 @@ on circles and 0.27 on moons at $n{=}500$. It does better OOD (rank 23,
   detectable regimes.} AURA-v3 (+0.142) succeeded because effective rank
   separates moons from circles. RAPID-v3 could not help because v2 never won.
   META-v3 lost because its probe was noisier than the v2 it refined.
-  \item \textbf{Stacking needs architectural diversity.} Re-fitting the same
-  features with a different model (v4) added nothing. A different signal (v6's
-  probe) added a real, if small, gain.
-  \item \textbf{Learned selection does not transfer to unseen families.} Routers
-  beat every single algorithm in-distribution, but with the test family held
-  out they are statistically tied with LMM and spectral clustering. Only a
-  family-level split shows this; a seed-level or configuration-level hold-out
-  does not. On real datasets missing from their training table they tie the
-  best single methods (0.30), and on curved shapes they pick centroid methods
-  (0.31--0.35). Outside the benchmark's families, graph-based methods (the
-  MCG family, LMM, spectral clustering, \code{louvain\_knn}) are as good a
-  default and much cheaper.
+  \item \textbf{Evaluate stacking on fresh predictions.} Gains seen in
+  an early round did not persist for v5 or v7 on the October grid.
+  Each training example for a stacker should come from a base learner
+  fitted without that example's family.
+  \item \textbf{Test the intended deployment setting.} A new seed from a
+  familiar generator and a new family are different prediction tasks.
+  Router v4 led under historical family exclusion, whereas v3 shared
+  first place on the familiar grid.
   \item \textbf{Grow the registry, not the router.} The biggest router gains
   came from adding algorithms and data, not from router redesigns.
   \item \textbf{Internal-validity gates are shape-biased.} Silhouette-based
@@ -942,27 +886,25 @@ on circles and 0.27 on moons at $n{=}500$. It does better OOD (rank 23,
   training files each removed rows from the benchmark without stopping it.
   Each missing row changed the means it was dropped from until it was
   root-caused.
-  \item \textbf{The graph, not the point count, is what graph methods need.}
-  A thousand micro-clusters linked by the points that lie between them carry
-  the connectivity signal that makes LMM and spectral clustering accurate,
-  at linear cost. Profile before optimising: the first speed-up came from
+  \item \textbf{Graph compression can preserve connectivity.}
+  At $n=100{,}000$, the smaller graph reduced median runtime substantially.
+  The measured ratio depends on dimension, solver and hardware.
+  The first speed-up in development came from
   the neighbour search, not the model.
   \item \textbf{Edge weights trade cuts for geometry.} Gaussian weights that
   separate close rings and outliers distort the eigenvectors of smooth,
   gap-free manifolds, and plain boundary counts do the opposite. Giving EM
   both bases was the best compromise we found, and an eigengap switch
   between them was not.
-  \item \textbf{State the size of the comparison family.} We first reported
-  an OOD win of \code{lmm\_mcg} over LMM as significant after Holm correction
-  over three comparisons. The candidates were four variants against three
-  references, and over those twelve tests no OOD win survives. Correcting
-  over the comparisons actually made is part of the result.
+  \item \textbf{Separate tuning and testing.} An adjustment for multiple
+  comparisons cannot undo using the OOD results to choose MCG settings.
+  Future comparisons should reserve a fresh test suite.
 \end{enumerate}
 
 \paragraph{Limitations.} Most tasks are small ($n \le 1000$). The big-data
 sweep reaches $n = 200{,}000$ on one generator with one seed, and the
-large-$n$ graph comparison uses eleven families at $d = 20$. Twenty families give wide
-intervals, so many adjacent ranks are ties. Lineage tables come from earlier,
+large-$n$ graph comparison uses eleven families at $d=20$. Closely
+spaced ranks remain uncertain. Lineage tables come from earlier,
 smaller grids run before the validity controls. Algorithms run with fixed
 hyperparameters. Many ideas here have
 prior art:
@@ -991,20 +933,14 @@ these ideas against a broad registry, with validity controls, plus the
 FMM/LMM/AMM variants, the trajectory-trained agent and the MCG combination.
 
 \section{Conclusion and future work}
-Starting from benchmark failure modes, we built 39 algorithms and ten
-learned selectors and evaluated all of them against one another, including on
-data none had seen. The most durable results are these:
-\begin{itemize}
-  \item graph-based clustering by connectivity, in the form of LMM, an
-  EM-trained mixture over a graph-Laplacian basis;
-  \item its linear-cost counterpart MCG, which keeps that accuracy on a graph
-  of micro-clusters and is 54 times faster at $n = 100{,}000$;
-  \item an explanation of why both work on manifolds: their eigenvectors are
-  Fourier modes along the data;
-  \item a negative result: learned routers win only on dataset families they
-  have seen.
-\end{itemize}
-Four directions follow:
+Graph compression and learned selection address different costs.
+On the eleven-family sweep at $n=100{,}000$, the ratio of LMM to
+\code{mcg\_cf} median times was about 54. This observation does not
+establish an asymptotic complexity bound. For learned selection the
+principal uncertainty is transfer. The ordering of the leading routers
+changed when we excluded the evaluated family. A prospective test should
+reserve families before selecting graph settings or training any layer
+of the router. Four further directions follow.
 \begin{itemize}
   \item fine-tune the behaviour-cloned agent with
   PPO~\cite{schulman2017proximal}, rewarding terminal partition quality, using
@@ -1022,7 +958,8 @@ Four directions follow:
 initial scaffold was written by the author. The algorithm implementations,
 experiments, analysis scripts and drafts of this paper were produced with an
 AI coding assistant (Claude Code), directed and reviewed by the author, who
-takes responsibility for the content.
+takes responsibility for the content. Codex assisted with the December
+reanalysis, numerical checks and revision of the text.
 
 \paragraph{Availability.} All algorithms, configurations, results and the
 figure scripts are at \url{https://github.com/Ashail33/clustbench}.

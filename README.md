@@ -24,8 +24,8 @@ boring infrastructure that fixes the lower half of that problem:
 3. Capture **internal validity, external validity, and resource use**
    (wall time, memory delta, CPU time, I/O bytes) in a single tidy
    table per run.
-4. Aggregate across seeds with **average ranks and a Friedman test**, so
-   "is algorithm A actually better than B?" becomes a one-liner.
+4. Average matched seeds within each configuration, then compare methods
+   with **average ranks, a Friedman test and adjusted pairwise tests**.
 
 The non-boring half is what motivates the trajectory layer.
 
@@ -109,8 +109,8 @@ the next generation of meta-algorithms can learn from the search itself.
 - **Synthesising Clustering Algorithms from Benchmark Failure Modes**:
   [`paper/algorithms/algorithms.pdf`](paper/algorithms/algorithms.pdf)
 
-LaTeX sources, the shared bibliography, and the script that regenerates every
-figure from `docs/data/` are in [`paper/`](paper/README.md).
+Both papers analyse the October archive. See the December corrections,
+LaTeX sources and reproduction instructions in [`paper/`](paper/README.md).
 
 ## Quick start
 
@@ -300,16 +300,13 @@ specific component that would need to change to lift the score.
 
 ## How to use clustbench on your own data
 
-If you don't know your data's regime in advance, install clustbench and
-call `Learned_router_v3().fit_predict(X, k=...)`. In the controlled
-five-seed benchmark (48 algorithms, 140 tasks across 20 dataset families) it
-ranks first with mean ARI 0.815, significantly ahead of the best single
-algorithm. Its advantage depends on your data resembling a family it was
-trained on: retrained with the test family held out, it drops to 0.745 and is
-statistically tied with `lmm` and `spectral`
-([`paper/clustbench`](paper/clustbench/clustbench.pdf), "Generalisation of the learned selectors"). For data
-unlike anything in the benchmark, `lmm` is as good a default, much cheaper,
-and near-linear in n.
+The example below tries router v3. Compare it with a fixed baseline such
+as LMM on data representative of your intended use. In the [October
+study](paper/clustbench/clustbench.pdf), routers v3, v5 and v7 shared the
+highest mean ARI (0.815 across 140 tasks and 61 methods). Related seeds
+could enter training. Router v3 averaged 0.745 under family exclusion.
+Its main-grid advantage over LMM did not survive correction for all
+1,830 comparisons. The December benchmark uses stricter training splits.
 
 ```python
 import numpy as np

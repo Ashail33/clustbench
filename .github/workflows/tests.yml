@@ -29,3 +29,5 @@ jobs:
       - run: python -m pip check
       - run: python -m pytest -q -rs
       - run: node --test tests/dashboard.test.cjs
+      - name: Check October paper results
+        run: make -C paper check

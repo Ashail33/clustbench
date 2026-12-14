@@ -104,7 +104,7 @@ def fig_rank_bars(summary: dict) -> None:
     fr = summary["ari"]["friedman"]
     ax.set_title(
         f"Friedman $\\chi^2$={fr['statistic']:.0f}, p={fr['p_value']:.1e}\n"
-        f"{fr['k']} algorithms, {fr['n_tasks']} complete tasks"
+        f"{fr['k']} algorithms, {fr['n_tasks']} configurations"
     )
     from matplotlib.patches import Patch
 
