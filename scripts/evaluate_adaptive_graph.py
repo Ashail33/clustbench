@@ -85,21 +85,25 @@ def confirmation():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("split", choices=["development", "validation", "unseen"])
+    parser.add_argument("split", choices=["development", "validation", "unseen", "confirmation"])
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     if not training_path().is_file():
         raise FileNotFoundError(training_path())
-    grid = "paper.demo" if args.split == "development" else "unseen"
-    tasks = validation() if args.split == "validation" else configured(grid)
-    if args.split == "confirmation":
-        tasks = confirmation()
+    tasks = {
+        "development": configured("paper.demo"),
+        "unseen": configured("unseen"),
+        "validation": validation(),
+        "confirmation": confirmation(),
+    }[args.split]
+    # Group small generated suites by family to reuse the router fit across seeds.
+    if args.split in {"validation", "confirmation"}:
+        tasks = sorted(tasks, key=lambda row: row[0])
     rows = []
     with threadpool_limits(1):
         for family, config, seed, X, y, k in tasks:
             mask = y != -1
-            custom = args.split in {"validation", "confirmation"}
-            with hold_out("__custom__" if custom else family):
+            with hold_out(family):
                 for name in METHODS:
                     result = ALGO_REGISTRY[name]().fit_predict(X.copy(), k=k)
                     if result.extra.get("reason") == "no_training_data":
@@ -110,6 +114,11 @@ def main():
                                      inliers=adjusted_rand_score(y[mask], labels[mask]),
                                      rejected=int(np.sum(labels == -1))))
     scores = pd.DataFrame(rows)
+    expected = {"development": 140, "unseen": 35, "validation": 40, "confirmation": 30}
+    counts = scores.groupby(["family", "config", "seed", "algorithm"]).size()
+    if len(counts) != expected[args.split] * len(METHODS) or not counts.eq(1).all():
+        raise ValueError("Unexpected coverage or duplicate tasks")
+    scores.sort_values(["family", "config", "seed", "algorithm"], inplace=True)
     scores.to_csv(args.output, index=False, float_format="%.9f")
     print(scores.groupby(["family", "algorithm"]).ari.mean().unstack().round(4).to_string())
     print(scores.groupby("algorithm").ari.mean())

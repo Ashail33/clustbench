@@ -1,0 +1,13 @@
+# Quick smoke test. For the full comparison see docs/reports/adaptive_graph.md.
+datasets:
+  - {id: moons, n_samples: [500], n_features: [2, 5], k_targets: [2], compactness: [1.0]}
+  - {id: mdcgen, n_samples: [500], n_features: [10], k_targets: [3], compactness: [1.0], outliers: [0, 100]}
+algorithms:
+  - {name: lmm, entry: lmm}
+  - {name: spectral, entry: spectral}
+  - {name: trimmed_lmm, entry: trimmed_lmm}
+  - {name: adaptive_graph, entry: adaptive_graph}
+  - {name: tangent_graph, entry: tangent_graph}
+seeds: [1, 2, 3]
+timing: {threads: 1, repeats: 1}
+strict_provenance: true

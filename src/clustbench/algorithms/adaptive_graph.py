@@ -2,7 +2,7 @@
 
 k counts foreground groups. A pronounced gap in local radii can also
 produce a noise label (-1). No dataset identity or benchmark scores enter
-the fit. Thresholds were developed on the paper demo grid.
+the fit. See docs/reports/adaptive_graph.md for development splits.
 """
 from __future__ import annotations
 

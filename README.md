@@ -298,6 +298,17 @@ numbers come from `runs/paper_demo` and `runs/scaling`; the diagnosis
 (*what's holding it back*) is the actionable line per algorithm — the
 specific component that would need to change to lift the score.
 
+## Experimental graph methods
+
+Try `trimmed_lmm` for diffuse outliers, `adaptive_graph` for mixed data
+or `tangent_graph` for nearby curves. All three can return a noise label
+of -1. Set `detect_noise: false` for a fixed foreground partition.
+See the [paired comparison and limitations](docs/reports/adaptive_graph.md).
+
+```bash
+clustbench --config configs/benchmark.adaptive.yaml --out runs/adaptive
+```
+
 ## How to use clustbench on your own data
 
 The example below tries router v3. Compare it with a fixed baseline such
