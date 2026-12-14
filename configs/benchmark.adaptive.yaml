@@ -8,6 +8,7 @@ algorithms:
   - {name: trimmed_lmm, entry: trimmed_lmm}
   - {name: adaptive_graph, entry: adaptive_graph}
   - {name: tangent_graph, entry: tangent_graph}
+  - {name: tangent_graph_v2, entry: tangent_graph_v2}
 seeds: [1, 2, 3]
 timing: {threads: 1, repeats: 1}
 strict_provenance: true

@@ -5,7 +5,7 @@ from sklearn.metrics import adjusted_rand_score
 from clustbench.algorithms.base import ALGO_REGISTRY
 
 
-@pytest.fixture(params=["adaptive_graph", "trimmed_lmm", "tangent_graph"])
+@pytest.fixture(params=["adaptive_graph", "trimmed_lmm", "tangent_graph", "tangent_graph_v2"])
 def model(request):
     return ALGO_REGISTRY[request.param]
 

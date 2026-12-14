@@ -301,7 +301,9 @@ specific component that would need to change to lift the score.
 ## Experimental graph methods
 
 Try `trimmed_lmm` for diffuse outliers, `adaptive_graph` for mixed data
-or `tangent_graph` for nearby curves. All three can return a noise label
+or `tangent_graph_v2` for nearby curves and overlapping clouds. See the
+[v2 evaluation on spirals and five UCI datasets](docs/reports/tangent_v2.md).
+The original `tangent_graph` remains available. All four can return a noise label
 of -1. Set `detect_noise: false` for a fixed foreground partition.
 See the [paired comparison and limitations](docs/reports/adaptive_graph.md).
 
