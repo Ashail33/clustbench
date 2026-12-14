@@ -14,11 +14,12 @@ from clustbench.benchmark import DataSpec, generate_with_provenance
 from clustbench.training_data import hold_out, training_path
 
 ROOT = Path(__file__).resolve().parents[1]
-METHODS = ["lmm", "lmm_mcg_dual", "learned_router_v4", "trimmed_lmm", "adaptive_graph"]
+METHODS = ["lmm", "lmm_mcg_dual", "learned_router_v4", "trimmed_lmm", "adaptive_graph",
+           "mcg", "lmm_mcg", "mcg_cf", "spectral", "tangent_graph"]
 
 
-def development():
-    cfg = yaml.safe_load((ROOT / "configs/benchmark.paper.demo.yaml").read_text())
+def configured(grid):
+    cfg = yaml.safe_load((ROOT / f"configs/benchmark.{grid}.yaml").read_text())
     for i, ds in enumerate(cfg["datasets"]):
         keys = ["n_samples", "n_features", "k_targets", "compactness", "outliers",
                 "noise", "density", "outlier_extremity"]
@@ -58,21 +59,51 @@ def validation():
             yield family, family, seed, X[order], y[order], 3
 
 
+def confirmation():
+    """Additional planar shapes and controls, reserved for the tangent variant."""
+    for seed in range(8301, 8306):
+        rng = np.random.default_rng(seed)
+        y = np.repeat(np.arange(2), 320)
+        t = rng.uniform(0, 1, len(y))
+        angle = 3.6 * np.pi * t + np.pi * y
+        spiral = (0.25 + t[:, None]) * np.column_stack((np.cos(angle), np.sin(angle)))
+        x = 4 * t - 2
+        arc = np.column_stack((x, .55 * x**2 + y))
+        theta = 2 * np.pi * t
+        r = 1 + .6 * y + .17 * np.cos(5 * theta)
+        wavy = r[:, None] * np.column_stack((np.cos(theta), np.sin(theta)))
+        broken = np.column_stack((x, np.abs(x) + y))
+        blobs = rng.normal(size=(len(y), 2)) + np.column_stack((4*y, y))
+        diffuse = rng.normal(size=(len(y), 2)) * (0.4 + y[:, None]) + 3 * y[:, None]
+        for family, Z in [("double_spiral", spiral), ("parabolas", arc),
+                          ("lobed_rings", wavy), ("chevrons", broken),
+                          ("overlap", blobs), ("unequal_spread", diffuse)]:
+            X = Z + rng.normal(0, .04, Z.shape)
+            order = rng.permutation(len(y))
+            yield family, family, seed, X[order], y[order], 2
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("split", choices=["development", "validation"])
+    parser.add_argument("split", choices=["development", "validation", "unseen"])
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     if not training_path().is_file():
         raise FileNotFoundError(training_path())
-    tasks = development if args.split == "development" else validation
+    grid = "paper.demo" if args.split == "development" else "unseen"
+    tasks = validation() if args.split == "validation" else configured(grid)
+    if args.split == "confirmation":
+        tasks = confirmation()
     rows = []
     with threadpool_limits(1):
-        for family, config, seed, X, y, k in tasks():
+        for family, config, seed, X, y, k in tasks:
             mask = y != -1
-            with hold_out(family):
+            custom = args.split in {"validation", "confirmation"}
+            with hold_out("__custom__" if custom else family):
                 for name in METHODS:
                     result = ALGO_REGISTRY[name]().fit_predict(X.copy(), k=k)
+                    if result.extra.get("reason") == "no_training_data":
+                        raise RuntimeError("Missing router training data")
                     labels = result.labels
                     rows.append(dict(family=family, config=config, seed=seed, algorithm=name,
                                      ari=adjusted_rand_score(y, labels),
