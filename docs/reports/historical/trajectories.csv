@@ -1,0 +1,5 @@
+algo,trajectories,median_steps,increases,ended_above_min
+kmeans,140,5.0,0,0
+kmeans_trimmed,140,6.0,303,75
+parallel_kmeans,140,5.5,0,0
+rl_pipeline,140,10.0,214,30

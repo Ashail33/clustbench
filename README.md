@@ -489,3 +489,27 @@ scientific-Python ecosystem). Until then, the work is © Ashail Maharaj.
 ## Author
 
 Ashail Maharaj — <https://github.com/Ashail33>
+
+## Experimental recommendations and research figures
+
+[Read the historical audit](docs/reports/historical/README.md) for the
+runtime frontier, difficulty heatmap, critical difference chart and
+family-held-out recommendation results. The prototype underperformed
+always choosing LMM. It remains separate from the benchmark defaults.
+
+```bash
+python -m clustbench.recommend features.npy --k 4 --risk 0.25
+python scripts/research_audit.py
+```
+
+The feature file must be a finite numeric matrix with one row per sample.
+When evaluating a known dataset, supply its family with `--exclude`.
+The recommendation uses geometry and historical scores. It does not fit
+the candidate algorithms on your query. Use an editable checkout with
+the bundled results or set `CLUSTBENCH_ROUTER_TRAINING` to a compatible
+table. Real training datasets may require downloads.
+
+The instrumented k-means variants now include their initialization at
+step zero. Each subsequent update records the resulting centroids and
+their assignment cost. The terminal cost and labels use the same centers.
+Historical step counts predate this change.

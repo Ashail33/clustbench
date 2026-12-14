@@ -22,6 +22,15 @@ def main() -> None:
     args = ap.parse_args()
     for run in args.runs:
         rows = [json.loads(p.read_text()) for p in sorted((run / "artifacts").glob("metrics_*.json"))]
+        attempts = run / "attempts.json"
+        if attempts.exists():
+            expected = {a["run_id"] for a in json.loads(attempts.read_text()) if a["status"] == "success"}
+            if any(row.get("run_id") for row in rows):
+                rows = [r for r in rows if r.get("run_id") in expected]
+                if {r["run_id"] for r in rows} != expected:
+                    raise ValueError(f"{run}: some successful artifacts are missing")
+        if not rows:
+            raise ValueError(f"{run}: no matching records to rebuild")
         df = results_frame(rows)
         write_results(df, run)
         manifest = run / "manifest.json"

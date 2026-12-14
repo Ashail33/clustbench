@@ -167,3 +167,66 @@ def test_meanshift_grid_failure_on_inverse_pca(tmp_path):
     result = benchmark.run_task("inverse_pca", 400, 50, 5, 1., 4, [cfg], tmp_path)
     assert len(result) == 1 and np.isfinite(result[0]["metrics"]["ari"])
     assert result[0]["extra"]["bandwidth"] > 0
+
+
+@pytest.mark.parametrize("name", ["kmeans", "parallel_kmeans", "kmeans_trimmed"])
+def test_terminal_assignment_matches_trajectory_after_iteration_limit(name):
+    from clustbench.algorithms.base import ALGO_REGISTRY
+    from scipy.spatial.distance import cdist
+
+    X = np.random.default_rng(42).integers(-10, 10, (100, 4))
+    model = ALGO_REGISTRY[name](n_init=1, max_iter=1, n_workers=1)
+    result = model.fit_predict(X, k=3)
+    assert len(result.trajectory) == 2
+    for step in result.trajectory:
+        D = cdist(X, step.state["centroids"], "sqeuclidean")
+        assert step.cost == pytest.approx(D.min(axis=1).sum())
+    assert result.extra["inertia"] == result.trajectory[-1].cost
+    assert np.array_equal(result.labels, D.argmin(axis=1))
+    assert result.trajectory[-1].delta_cost == pytest.approx(step.cost - result.trajectory[0].cost)
+
+
+def test_recommendation_is_family_balanced_and_risk_sensitive():
+    from clustbench.recommend import CANDIDATES, predict
+    rows = [((family,), np.array([x]), np.array([score, .45] + [0.] * (len(CANDIDATES) - 2)))
+            for family, x, score in (("excluded", 0., 1.), ("A", .1, 1.), ("A", .2, 1.), ("B", .3, 0.))]
+    neutral = predict(np.zeros(1), rows, exclude="excluded", risk=0)
+    cautious = predict(np.zeros(1), rows, exclude="excluded", risk=.25)
+    assert neutral["neighbors"] == ["A", "B"]
+    assert neutral["ranking"][0]["predicted_ari"] == .5
+    assert cautious["ranking"][0]["algo"] == CANDIDATES[1]
+    with pytest.raises(ValueError):
+        predict(np.zeros(1), rows[:3], exclude="excluded")
+
+
+def test_openml_substitution_is_reported_and_strictly_refused(monkeypatch):
+    from clustbench import datasets_real
+    from sklearn import datasets
+    def unavailable(**kwargs):
+        raise OSError("offline")
+    monkeypatch.setattr(datasets_real, "_OPENML_CACHE", {})
+    monkeypatch.setattr(datasets, "fetch_openml", unavailable)
+    spec = benchmark.DataSpec(n_samples=100, n_features=4, centers=2, compactness=1., seed=1)
+    with pytest.warns(UserWarning, match="falling back to synthetic"):
+        assert benchmark.generate_with_provenance("glass", spec)[2] == "synthetic_fallback"
+    with pytest.raises(benchmark.ProvenanceError):
+        benchmark.generate_with_provenance("glass", spec, strict=True)
+
+
+def test_external_labels_are_fresh_and_checked(tmp_path, monkeypatch):
+    from clustbench.runners import external_runner
+    from types import SimpleNamespace
+    def execute(command, input, **options):
+        request = json.loads(input)
+        if "labels" in request["params"]:
+            np.save(request["labels_path"], request["params"]["labels"])
+        return SimpleNamespace(stdout="")
+    monkeypatch.setattr(external_runner.subprocess, "run", execute)
+    def run_external(params):
+        return external_runner.run_external("fixture", np.ones((3, 2)), 2, params, tmp_path)
+    good = run_external({"labels": [1, 0, 0]})
+    with pytest.raises(RuntimeError, match="did not write"):
+        run_external({})
+    with pytest.raises(ValueError, match="integer label"):
+        run_external({"labels": [1, 0]})
+    assert np.array_equal(np.load(good["labels_path"]), [1, 0, 0])

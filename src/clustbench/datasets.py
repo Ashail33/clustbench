@@ -15,6 +15,10 @@ import numpy as np
 from sklearn.datasets import make_blobs, make_circles, make_classification, make_moons
 
 
+class SyntheticFallbackWarning(UserWarning):
+    """A real dataset was replaced by generated data."""
+
+
 @dataclass
 class DataSpec:
     n_samples: int

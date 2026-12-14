@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 from typing import Dict, Any, List, Optional
 from dataclasses import dataclass
-from .datasets import DATASETS, DataSpec
+from .datasets import DATASETS, DataSpec, SyntheticFallbackWarning
 from .metrics import bundle_scores
 from .schemas import Record, StepRecord
 from .algorithms import base as base_algos
@@ -35,13 +35,19 @@ class ProvenanceError(RuntimeError):
 def generate_with_provenance(dataset_id: str, spec: DataSpec, strict: bool = False):
     """Generate ``(X, y, source)`` and detect synthetic fallbacks.
 
-    Generators announce a fallback with a ``warnings.warn`` mentioning
-    "fallback"; we capture those instead of letting them scroll past.
+    Built-in loaders use a dedicated warning. Legacy generators also
+    signal substitution through their warning text.
     """
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         X, y = DATASETS[dataset_id](spec)
-    fell_back = any("fallback" in str(w.message).lower() for w in caught)
+    fell_back = any(
+        issubclass(w.category, SyntheticFallbackWarning)
+        or (dataset_id in REAL_DATASETS and any(
+            term in str(w.message).lower() for term in ("synthetic fallback", "falling back to synthetic", "synthetic sinusoid fallback")
+        ))
+        for w in caught
+    )
     if dataset_id in REAL_DATASETS:
         source = "synthetic_fallback" if fell_back else "real"
     else:
@@ -368,6 +374,7 @@ def run_task(
             n_steps = len(trajectory)
 
         rec = Record(
+            run_id=run_id,
             algo=cfg.name,
             **task_stub,
             wall_time_s=payload["wall_time_s"],

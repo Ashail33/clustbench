@@ -25,6 +25,7 @@ from typing import Any, Optional
 import numpy as np
 
 from .base import Algorithm, AlgoResult, Step, register
+from .kmeans import _final_assignment, _validated_input
 
 
 def _map_chunk(args):
@@ -40,7 +41,7 @@ def _map_chunk(args):
         if len(members):
             sums[j] = members.sum(axis=0)
             counts[j] = len(members)
-    return labels, sums, counts, inertia
+    return sums, counts, inertia
 
 
 def _kpp_init(X: np.ndarray, k: int, rng: np.random.Generator) -> np.ndarray:
@@ -97,7 +98,6 @@ class Parallel_kmeans(Algorithm):
         trajectory: list[Step] = []
 
         prev_inertia: Optional[float] = None
-        labels_full = np.zeros(n, dtype=np.int64)
         executor = (
             ProcessPoolExecutor(max_workers=self.n_workers) if self.n_workers > 1 else None
         )
@@ -113,11 +113,10 @@ class Parallel_kmeans(Algorithm):
                 total_sum = np.zeros_like(centroids)
                 total_count = np.zeros(k, dtype=np.int64)
                 inertia = 0.0
-                for w, (lbl, s, c, iner) in enumerate(results):
+                for s, c, iner in results:
                     total_sum += s
                     total_count += c
                     inertia += iner
-                    labels_full[chunks[w]] = lbl
 
                 new_centroids = centroids.copy()
                 for j in range(k):
@@ -136,7 +135,7 @@ class Parallel_kmeans(Algorithm):
                                 "n_workers": self.n_workers,
                                 "counts_per_cluster": total_count.tolist(),
                             },
-                            state={"centroids": new_centroids.tolist()},
+                            state={"centroids": centroids.tolist()},
                         )
                     )
 
@@ -151,10 +150,10 @@ class Parallel_kmeans(Algorithm):
             if executor is not None:
                 executor.shutdown(wait=True)
 
-        return labels_full, centroids, float(inertia), trajectory
+        return _final_assignment(X, centroids, trajectory)
 
     def fit_predict(self, X: np.ndarray, k: Optional[int] = None) -> AlgoResult:
-        assert k is not None, "k required"
+        X = _validated_input(X, k, self.max_iter, self.n_init)
         rng = np.random.default_rng(self.random_state)
         best = None
         for init_idx in range(self.n_init):

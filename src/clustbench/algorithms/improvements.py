@@ -14,6 +14,7 @@ from typing import Any, Optional
 import numpy as np
 
 from .base import Algorithm, AlgoResult, Step, register
+from .kmeans import _final_assignment, _validated_input
 from . import base as base_algos
 
 
@@ -97,7 +98,7 @@ class Kmeans_trimmed(Algorithm):
                         delta_cost=None if prev_inertia is None else inertia - prev_inertia,
                         accepted=True,
                         action={"type": "trimmed_em", "trim": self.trim, "n_trimmed": n_trimmed_total},
-                        state={"centroids": new_centroids.tolist()},
+                        state={"centroids": centroids.tolist()},
                     )
                 )
             shift = float(np.linalg.norm(new_centroids - centroids))
@@ -108,11 +109,10 @@ class Kmeans_trimmed(Algorithm):
                 break
             prev_inertia = inertia
 
-        D = np.sum((X[:, None, :] - centroids[None, :, :]) ** 2, axis=2)
-        return D.argmin(axis=1), centroids, inertia, trajectory
+        return _final_assignment(X, centroids, trajectory)
 
     def fit_predict(self, X: np.ndarray, k: Optional[int] = None) -> AlgoResult:
-        assert k is not None
+        X = _validated_input(X, k, self.max_iter, self.n_init)
         rng = np.random.default_rng(self.random_state)
         best = None
         for init_idx in range(self.n_init):

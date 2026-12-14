@@ -60,6 +60,7 @@ class StepRecord(BaseModel):
 
 
 class Record(BaseModel):
+    run_id: str | None = None
     algo: str
     dataset_id: str
     n_samples: int

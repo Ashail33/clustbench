@@ -30,6 +30,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import uuid
 from typing import Any, Dict, Optional
 
 import numpy as np
@@ -60,7 +61,7 @@ def run_external(
     timeout : float | None
         Optional subprocess timeout in seconds.
     """
-    artifacts = pathlib.Path(artifacts)
+    artifacts = pathlib.Path(artifacts).resolve()
     artifacts.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -68,10 +69,8 @@ def run_external(
         data_path = tmp_dir / "X.npy"
         np.save(data_path, X)
 
-        # Name the labels file by a sanitized entry key so parallel runs
-        # of different external algos don't clobber each other.
-        safe_name = pathlib.Path(entry).name.replace(" ", "_")
-        labels_path = artifacts / f"labels_external_{safe_name}.npy"
+        # A previous invocation must never satisfy this invocation's output check.
+        labels_path = artifacts / f"labels_external_{uuid.uuid4().hex}.npy"
 
         payload = {
             "data_path": str(data_path),
@@ -111,9 +110,15 @@ def run_external(
                 # Non-JSON stdout is allowed; just ignore it.
                 pass
 
-        if not labels_path.exists():
+        if not labels_path.is_file():
             raise RuntimeError(
                 f"External runner '{entry}' did not write labels to {labels_path}"
             )
+
+        labels = np.load(labels_path, allow_pickle=False, mmap_mode="r")
+        if labels.shape != (len(X),) or labels.dtype.kind not in "iu":
+            raise ValueError("External output must contain one integer label per observation")
+        if not isinstance(extra, dict):
+            raise ValueError("External extra metadata must be a JSON object")
 
     return {"labels_path": str(labels_path), "extra": extra}

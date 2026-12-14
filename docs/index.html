@@ -113,7 +113,7 @@
   <h1>Clustbench</h1>
   <p id="subtitle">Loading…</p>
   <nav aria-label="Benchmark sections">
-    <a href="#comparison">Comparison</a><a href="#leaderboard">Runs</a>
+    <a href="#audit">Research figures</a><a href="#comparison">Comparison</a><a href="#leaderboard">Runs</a>
     <a href="#rank-tests">Rank tests</a><a href="#unseen-table">Held-out results</a>
   </nav>
 </header>
@@ -150,6 +150,20 @@
       <canvas id="chart-silhouette"></canvas>
     </div>
     </details>
+  </section>
+
+  <section class="panel" id="audit">
+    <h2>Historical benchmark figures</h2>
+    <p class="hint">These downloadable figures use the archived 8,539 results before family holdout. The live comparison above uses the current run.</p>
+    <div class="controls">
+      <label>Figure<select id="figure-select">
+        <option value="frontier">Quality and runtime</option>
+        <option value="families">Dataset difficulty</option>
+        <option value="ranks">Ranks and critical difference</option>
+      </select></label>
+      <a id="figure-download" download style="align-self:center;color:#97ddda" href="reports/historical/frontier.svg">Download SVG</a>
+    </div>
+    <img id="audit-figure" src="reports/historical/frontier.svg" alt="Quality and runtime" style="width:100%;background:white;border-radius:8px" loading="lazy">
   </section>
 
   <section class="panel">
@@ -1110,6 +1124,13 @@ function render(results, trajectories, manifest, summary) {
     document.getElementById(id).addEventListener("change", renderTrajectory));
   renderTrajectory();
 }
+
+document.getElementById("figure-select").addEventListener("change", event => {
+  const fig = document.getElementById("audit-figure");
+  fig.src = "reports/historical/" + event.target.value + ".svg";
+  fig.alt = event.target.selectedOptions[0].text;
+  document.getElementById("figure-download").href = fig.src;
+});
 
 load().catch(err => {
   document.getElementById("subtitle").textContent = "Failed to load data: " + err.message;

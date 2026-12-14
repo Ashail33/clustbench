@@ -48,7 +48,7 @@ import numpy as np
 from scipy.sparse import csr_matrix
 from scipy.sparse.linalg import eigsh
 
-from clustbench.datasets import DataSpec, _inject_noise, _inject_outliers
+from clustbench.datasets import DataSpec, SyntheticFallbackWarning, _inject_noise, _inject_outliers
 from clustbench.datasets_real import DatasetMetadata
 
 
@@ -329,7 +329,7 @@ def gen_ts_ecg200(spec: DataSpec):
     if fetched is None:
         warnings.warn(
             "ECG200 UCR fetch failed; using synthetic sinusoid fallback "
-            "(n=200, length=96, k=2)."
+            "(n=200, length=96, k=2).", SyntheticFallbackWarning
         )
         series, y = _synthetic_timeseries(
             n=200, length=96, k=2, seed=spec.seed, compactness=spec.compactness
@@ -345,7 +345,7 @@ def gen_ts_trace(spec: DataSpec):
     if fetched is None:
         warnings.warn(
             "Trace UCR fetch failed; using synthetic sinusoid fallback "
-            "(n=200, length=275, k=4)."
+            "(n=200, length=275, k=4).", SyntheticFallbackWarning
         )
         series, y = _synthetic_timeseries(
             n=200, length=275, k=4, seed=spec.seed, compactness=spec.compactness

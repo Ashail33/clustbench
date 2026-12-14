@@ -65,7 +65,7 @@ def _kmeans_em(
                 delta_cost=delta,
                 accepted=True,
                 action={"type": "em", "n_reassigned": changed},
-                state={"centroids": new_centroids.tolist()},
+                state={"centroids": centroids.tolist()},
             )
         )
 
@@ -78,10 +78,35 @@ def _kmeans_em(
         prev_labels = labels
         prev_inertia = inertia
 
-    D = np.sum((X[:, None, :] - centroids[None, :, :]) ** 2, axis=2)
-    labels = D.argmin(axis=1)
-    inertia = float(D[np.arange(X.shape[0]), labels].sum())
+    return _final_assignment(X, centroids, trajectory)
+
+
+def _final_assignment(X, centroids, trajectory):
+    """Align the returned labels, restart score and terminal state after the last update."""
+    from scipy.spatial.distance import cdist
+
+    distances = cdist(X, centroids, metric="sqeuclidean")
+    labels = distances.argmin(axis=1)
+    inertia = float(distances[np.arange(len(X)), labels].sum())
+    if trajectory:
+        # Each iteration measured the assignment before updating its centers.
+        # Pair the update action with the next measured state.
+        action = {"type": "kmeans++"}
+        for step in trajectory:
+            action, step.action = step.action, action
+        trajectory.append(Step(step_idx=len(trajectory), cost=inertia,
+                               delta_cost=inertia - trajectory[-1].cost, accepted=True,
+                               action=action, state={"centroids": centroids.tolist()}))
     return labels, centroids, inertia, trajectory
+
+
+def _validated_input(X, k, max_iter, n_init):
+    X = np.asarray(X)
+    if X.ndim != 2 or not X.shape[1] or k is None or not 1 <= k <= len(X):
+        raise ValueError("Expected a feature matrix with 1 <= k <= n_samples")
+    if min(max_iter, n_init) < 1:
+        raise ValueError("max_iter and n_init must be positive")
+    return X if X.dtype in (np.float32, np.float64) else X.astype(np.float64)
 
 
 @register
@@ -110,7 +135,7 @@ class Kmeans(Algorithm):
         self.record_trajectory = record_trajectory
 
     def fit_predict(self, X: np.ndarray, k: Optional[int] = None) -> AlgoResult:
-        assert k is not None, "k (number of clusters) must be provided"
+        X = _validated_input(X, k, self.max_iter, self.n_init)
         if not self.record_trajectory:
             km = SkKMeans(
                 n_clusters=k,

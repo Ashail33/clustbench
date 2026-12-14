@@ -37,7 +37,7 @@ from dataclasses import asdict, dataclass
 
 import numpy as np
 
-from clustbench.datasets import DataSpec, _inject_noise, _inject_outliers
+from clustbench.datasets import DataSpec, SyntheticFallbackWarning, _inject_noise, _inject_outliers
 
 
 # ---------------------------------------------------------------------------
@@ -109,7 +109,7 @@ def _openml_fetcher(data_id_or_name, *, prefer_id: int | None = None,
         from sklearn.datasets import fetch_openml
     except Exception as e:  # pragma: no cover — sklearn always present
         warnings.warn(f"sklearn.fetch_openml import failed: {e}; "
-                      f"falling back to synthetic for {cache_key}.")
+                      f"falling back to synthetic for {cache_key}.", SyntheticFallbackWarning)
         return None
 
     last_err = None
@@ -132,7 +132,7 @@ def _openml_fetcher(data_id_or_name, *, prefer_id: int | None = None,
 
     warnings.warn(
         f"OpenML fetch failed for {cache_key} ({last_err!r}); "
-        f"falling back to synthetic."
+        f"falling back to synthetic.", SyntheticFallbackWarning
     )
     return None
 
@@ -244,7 +244,7 @@ def gen_olivetti_faces(spec: DataSpec):
         from sklearn.datasets import fetch_olivetti_faces
         bunch = fetch_olivetti_faces(shuffle=False, random_state=spec.seed)
     except Exception as e:
-        warnings.warn(f"fetch_olivetti_faces failed: {e}; falling back to synthetic.")
+        warnings.warn(f"fetch_olivetti_faces failed: {e}; falling back to synthetic.", SyntheticFallbackWarning)
         return _synthetic_fallback(spec, n_nominal=400, d_nominal=4096, k_nominal=40)
     # sklearn's olivetti uses ``.images``/``.data``/``.target``; ``.target`` is the
     # person ID (0..39).
