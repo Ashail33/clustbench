@@ -12,11 +12,13 @@ Routing all of them through :func:`load_training_rows` gives one place to
   leave-one-dataset-family-out evaluation in ``scripts/router_lofo.py`` uses
   to measure routers on dataset families they have never seen.
 
-Routers cache their training set per process, so set the environment
-variables before the router module is first used (the LOFO script runs each
-fold in a fresh subprocess for this reason).
+Router caches are scoped to the training file and excluded families.
 """
 from __future__ import annotations
+
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import lru_cache, wraps
 
 import csv
 import json
@@ -37,9 +39,37 @@ def training_path() -> pathlib.Path:
     return pathlib.Path(p) if p else DEFAULT_PATH
 
 
+_held_out = ContextVar("held_out", default=frozenset())
+
+
+@contextmanager
+def hold_out(family: str):
+    """Exclude every seed of this family, including during warm-up."""
+    token = _held_out.set(_held_out.get() | {family})
+    try:
+        yield
+    finally:
+        _held_out.reset(token)
+
+
+def training_cache(loader):
+    """Keep only the current fold, including any fitted second-stage models."""
+    @lru_cache(maxsize=1)
+    def cached(path, modified, excluded):
+        return loader()
+
+    @wraps(loader)
+    def load():
+        path = training_path().resolve()
+        modified = path.stat().st_mtime_ns if path.exists() else None
+        return cached(path, modified, frozenset(excluded_datasets()))
+
+    return load
+
+
 def excluded_datasets() -> set[str]:
     raw = os.environ.get(ENV_EXCLUDE, "")
-    return {s.strip() for s in raw.split(",") if s.strip()}
+    return {s.strip() for s in raw.split(",") if s.strip()} | set(_held_out.get())
 
 
 def _coerce(v: Any) -> Any:

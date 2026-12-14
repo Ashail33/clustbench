@@ -29,60 +29,66 @@ def separation(X: np.ndarray, labels: np.ndarray) -> float:
     if len(cents) < 2:
         return float("nan")
     cents = np.vstack(cents)
-    d2 = np.sum((cents[:, None, :] - cents[None, :, :]) ** 2, axis=2)
-    tri = d2[np.triu_indices_from(d2, k=1)]
-    return float(tri.mean())
+    # Mean squared pair distance via centroid scatter, without a k × k × d array.
+    n = len(cents)
+    return float(2 * np.sum((cents - cents.mean(axis=0)) ** 2) / (n - 1))
 
 
-def dunn_index(X: np.ndarray, labels: np.ndarray) -> float:
+DUNN_LIMIT = 2000
+
+
+def dunn_index(X: np.ndarray, labels: np.ndarray, *, seed=42) -> float:
     valid = [l for l in set(labels) if l != -1]
     if len(valid) < 2:
         return float("nan")
-    clusters = [X[labels == l] for l in valid]
-    diam = 0.0
-    for C in clusters:
-        if len(C) < 2:
+    # Draw once per cluster, in first-observation order so renaming
+    # labels cannot change the sample. Reuse it for both distances.
+    rng = np.random.default_rng(seed)
+    clusters = []
+    for label in dict.fromkeys(labels):
+        if label == -1:
             continue
-        m = min(len(C), 2000)
-        CC = C[np.random.choice(len(C), size=m, replace=False)]
-        # pdist/cdist work in O(m^2) memory; the broadcast difference tensor
-        # this replaced was O(m^2 d) and reached 16 GB at m=2000, d=500.
-        diam = max(diam, float(pdist(CC).max()) if len(CC) > 1 else 0.0)
-    if diam == 0:
+        members = X[labels == label]
+        if len(members) > DUNN_LIMIT:
+            members = members[rng.choice(len(members), DUNN_LIMIT, replace=False)]
+        clusters.append(members)
+    diam = max((pdist(c).max() for c in clusters if len(c) > 1), default=0)
+    if not diam:
         return float("nan")
-    mind = np.inf
-    for i in range(len(clusters)):
-        for j in range(i + 1, len(clusters)):
-            A, B = clusters[i], clusters[j]
-            a = A[np.random.choice(len(A), size=min(len(A), 2000), replace=False)]
-            b = B[np.random.choice(len(B), size=min(len(B), 2000), replace=False)]
-            mind = min(mind, float(cdist(a, b).min()))
+    mind = min(cdist(a, b).min() for i, a in enumerate(clusters) for b in clusters[i + 1:])
     return float(mind / diam)
 
 
-def bundle_scores(X, labels, y_true=None):
+def bundle_scores(X, labels, y_true=None, *, seed=42):
+    labels = np.asarray(labels)
+    if labels.shape != (len(X),):
+        raise ValueError("Expected one label per observation")
+    valid, counts = np.unique(labels[labels != -1], return_counts=True)
+    singleton_only = len(valid) == len(X) and len(X) > 1
+    if singleton_only:
+        # All pairwise clusters are singletons. Avoid a quadratic scan.
+        separation_score = float(2 * np.sum((X - X.mean(axis=0)) ** 2) / (len(X) - 1))
     out = {
-        "compactness": compactness(X, labels),
-        "separation": separation(X, labels),
-        "davies_bouldin": davies_bouldin_score(X, labels) if len(set(labels)) > 1 else float("nan"),
-        "dunn": dunn_index(X, labels),
+        "compactness": None if singleton_only else compactness(X, labels),
+        "separation": separation_score if singleton_only else separation(X, labels),
+        "davies_bouldin": None,
+        "silhouette": None,
+        "dunn": None if singleton_only else dunn_index(X, labels, seed=seed),
+        "dunn_approximate": bool(np.any(counts > DUNN_LIMIT)),
     }
+    if 1 < len(set(labels)) < len(X):
+        out["davies_bouldin"] = davies_bouldin_score(X, labels)
+        # A subsample can contain only one class even if X has several.
+        idx = slice(None)
+        if len(X) > 5000:
+            idx = np.random.default_rng(seed).choice(len(X), 5000, replace=False)
+        if 1 < len(set(labels[idx])) < len(labels[idx]):
+            out["silhouette"] = silhouette_score(X[idx], labels[idx])
     if y_true is not None:
-        silhouette_kwargs = {}
-        if X.shape[0] > 5000:
-            silhouette_kwargs = {"sample_size": 5000, "random_state": 42}
-        out.update(
-            {
-                "ari": adjusted_rand_score(y_true, labels),
-                "nmi": normalized_mutual_info_score(y_true, labels),
-                "silhouette": silhouette_score(X, labels, **silhouette_kwargs)
-                if len(set(labels)) > 1
-                else float("nan"),
-            }
-        )
-    if y_true is not None:
+        out["ari"] = adjusted_rand_score(y_true, labels)
+        out["nmi"] = normalized_mutual_info_score(y_true, labels)
         out.update(inlier_scores(labels, y_true))
-    return out
+    return {k: None if isinstance(v, float) and not np.isfinite(v) else v for k, v in out.items()}
 
 
 def inlier_scores(labels, y_true):

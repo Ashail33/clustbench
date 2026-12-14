@@ -22,6 +22,7 @@ class MetricBundle(BaseModel):
     nmi: float | None = None
     silhouette: float | None = None
     davies_bouldin: float | None = None
+    dunn_approximate: bool = False
     dunn: float | None = None
     compactness: float | None = None
     separation: float | None = None

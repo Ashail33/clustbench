@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 import argparse
+from contextlib import nullcontext
+from itertools import product
+from ..training_data import hold_out, training_path, excluded_datasets
 import json
 import pathlib
 import platform
@@ -11,7 +14,7 @@ from typing import List
 import yaml
 import pandas as pd
 
-from ..benchmark import run_task, AlgoCfg, average_ranks, friedman
+from ..benchmark import run_task, AlgoCfg
 from .. import stats as cb_stats
 
 
@@ -114,8 +117,21 @@ def main() -> None:
         for a in cfg["algorithms"]
     ]
 
+    routers = [a for a in algos if a.kind == "python" and a.entry.lower().startswith("learned_router")]
+    mode = cfg.get("router_evaluation", "holdout")
+    if mode not in {"holdout", "in_distribution"}:
+        raise ValueError("router_evaluation must be holdout or in_distribution")
+    holdout = bool(routers) and mode == "holdout"
+    if routers:
+        path = training_path()
+        manifest["router_training"] = {
+            "mode": mode, "path": str(path),
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None,
+            "additional_exclusions": sorted(excluded_datasets()),
+        }
+        (outdir / "manifest.json").write_text(json.dumps(manifest, indent=2))
     if timing.get("warmup", True):
-        warm_up(algos)
+        warm_up([a for a in algos if not holdout or a not in routers])
 
     # resources: {isolate: true, memory_limit_gb: 3} runs every (algorithm,
     # task) in a forked child of this warmed-up process, with its own
@@ -136,37 +152,24 @@ def main() -> None:
         noise_grid = ds.get("noise", [0])
         density_grid = ds.get("density", [1.0])
         outlier_extremity_grid = ds.get("outlier_extremity", [1.0])
-        for n in ds["n_samples"]:
-            for d in ds["n_features"]:
-                for k in ds["k_targets"]:
-                    for c in ds["compactness"]:
-                        for o in outliers_grid:
-                            for z in noise_grid:
-                                for g in density_grid:
-                                    for x in outlier_extremity_grid:
-                                        for seed in cfg.get("seeds", [42]):
-                                            rows.extend(
-                                                run_task(
-                                                    dataset_id,
-                                                    n,
-                                                    d,
-                                                    k,
-                                                    c,
-                                                    seed,
-                                                    algos,
-                                                    outdir,
-                                                    outliers=int(o),
-                                                    noise=int(z),
-                                                    density=float(g),
-                                                    outlier_extremity=float(x),
-                                                    timing_repeats=repeats,
-                                                    default_timeout_s=timing.get("timeout_s"),
-                                                    isolate=isolate,
-                                                    mem_budget_gb=float(mem_gb) if mem_gb else None,
-                                                    strict_provenance=strict,
-                                                )
-                                            )
+        with hold_out(dataset_id) if holdout else nullcontext():
+            if holdout and timing.get("warmup", True):
+                warm_up(routers)
+            grid = product(ds["n_samples"], ds["n_features"], ds["k_targets"],
+                           ds["compactness"], outliers_grid, noise_grid, density_grid,
+                           outlier_extremity_grid, cfg.get("seeds", [42]))
+            for n, d, k, c, o, z, g, x, seed in grid:
+                rows.extend(run_task(
+                    dataset_id, n, d, k, c, seed, algos, outdir,
+                    outliers=int(o), noise=int(z), density=float(g),
+                    outlier_extremity=float(x), timing_repeats=repeats,
+                    default_timeout_s=timing.get("timeout_s"), isolate=isolate,
+                    mem_budget_gb=float(mem_gb) if mem_gb else None,
+                    strict_provenance=strict,
+                ))
 
+    if not rows:
+        raise SystemExit("No successful runs. Check skipped/error files in the artifacts directory.")
     df = results_frame(rows)
     write_results(df, outdir)
     write_summary(df, outdir)
@@ -213,6 +216,7 @@ def write_summary(df: pd.DataFrame, outdir: pathlib.Path) -> dict:
     """Average ranks, Friedman and post-hoc statistics -> ``summary.json``."""
     metrics_list = [
         ("ari", True),
+        ("ari_inliers", True),
         ("nmi", True),
         ("silhouette", True),
         ("davies_bouldin", False),
@@ -223,28 +227,12 @@ def write_summary(df: pd.DataFrame, outdir: pathlib.Path) -> dict:
     for metric, higher in metrics_list:
         if metric not in df.columns:
             continue
-        try:
-            ranks = average_ranks(df, metric, higher).to_dict(orient="records")
-            fr = friedman(df, metric, higher)
-            summary[metric] = {"average_ranks": ranks, "friedman": fr}
-        except Exception as e:
-            summary[metric] = {"error": str(e)}
-    # Post-hoc statistics for the quality metrics: Nemenyi critical
-    # difference, Holm-corrected pairwise Wilcoxon tests, configuration-level
-    # bootstrap CIs and seed variability (clustbench.stats).
-    for metric in ("ari", "nmi", "ari_inliers"):
-        if metric not in df.columns or df[metric].notna().sum() == 0:
-            continue
-        try:
-            post = cb_stats.summarize(df, metric, higher=True)
-            summary.setdefault(metric, {})["posthoc"] = {
-                k: v for k, v in post.items() if k not in ("average_ranks", "friedman")
-            }
-            if "average_ranks" not in summary[metric]:
-                summary[metric]["average_ranks"] = post.get("average_ranks")
-                summary[metric]["friedman"] = post.get("friedman")
-        except Exception as e:
-            summary.setdefault(metric, {})["posthoc"] = {"error": str(e)}
+        quality = metric in {"ari", "nmi", "ari_inliers"}
+        result = cb_stats.summarize(df, metric, higher, posthoc=quality)
+        core = {"average_ranks", "friedman", "n_complete_tasks", "error"}
+        summary[metric] = {k: v for k, v in result.items() if k in core}
+        if quality:
+            summary[metric]["posthoc"] = {k: v for k, v in result.items() if k not in core}
     (outdir / "summary.json").write_text(json.dumps(summary, indent=2))
     return summary
 

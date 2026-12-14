@@ -50,15 +50,15 @@ Dispatch blocking is narrower than in v3: only router variants
 ``mutant_kmeans_meta`` — a regular registry algorithm shipped alongside
 v4 — is *not* blocked and v4 can dispatch to it freely.
 
-Caches (``_TRAINING_CACHE_V4``, ``_REGRESSORS_V4``) are independent so
+Training caches are independent per fold so
 all four router versions can coexist in the same process.
 """
 
 from __future__ import annotations
 
 import json
-from ..training_data import load_training_rows, training_path
-import pathlib
+from ..stats import TASK_KEYS
+from ..training_data import load_training_rows, training_path, training_cache
 import warnings
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Tuple
@@ -70,21 +70,6 @@ from .base import Algorithm, AlgoResult, Step, register
 from .learned_router import _regenerate_task
 from .learned_router_v3 import _fingerprint_v3
 
-
-# Caches are independent from v1/v2/v3 so the four routers don't share
-# fingerprints or regressors.
-_TRAINING_CACHE_V4: Optional[Tuple[np.ndarray, list, Dict[str, Any]]] = None
-_REGRESSORS_V4: Optional[Dict[str, Any]] = None
-
-# Only block router variants to prevent recursive routing chains.
-# ``mutant_kmeans_meta`` is a regular registry algorithm and is a valid
-# dispatch target for v4.
-_BLOCKED_TARGETS_V4 = {
-    "learned_router",
-    "learned_router_v2",
-    "learned_router_v3",
-    "learned_router_v4",
-}
 
 # Datasets considered "image-domain" for the is_image_domain feature.
 _IMAGE_DOMAIN_DATASETS = {"digits", "olivetti_faces"}
@@ -155,51 +140,34 @@ def _fingerprint_v4(
 def _regenerate_task_v4(meta: dict):
     """Regenerate the (X, y) pair for a historical task.
 
-    Identical to v1's ``_regenerate_task`` (the v4 extra fields are not
-    part of DataSpec — they only participate as fingerprint inputs).
+    Uses the shared generator settings, including outlier extremity.
     Wrapped under a v4-specific name to satisfy the spec's naming
     convention.
     """
     return _regenerate_task(meta)
 
 
+@training_cache
 def _load_training_data_v4() -> Tuple[
     Optional[np.ndarray], Optional[list], Optional[Dict[str, Any]]
 ]:
     """Read ``docs/data/results.json``, regenerate each historical task,
     compute v4 fingerprints, and cache the result.
     """
-    global _TRAINING_CACHE_V4
-    if _TRAINING_CACHE_V4 is not None:
-        return _TRAINING_CACHE_V4
 
-    repo_root = pathlib.Path(__file__).resolve().parents[3]
     results_path = training_path()
     if not results_path.exists():
-        _TRAINING_CACHE_V4 = (None, None, None)
-        return _TRAINING_CACHE_V4
+        return (None, None, None)
 
     try:
         rows = load_training_rows()
     except Exception:
-        _TRAINING_CACHE_V4 = (None, None, None)
-        return _TRAINING_CACHE_V4
+        return (None, None, None)
 
     by_task: Dict[tuple, Dict[str, float]] = defaultdict(dict)
     task_meta: Dict[tuple, dict] = {}
     for r in rows:
-        key = (
-            r.get("dataset_id"),
-            r.get("n_samples"),
-            r.get("n_features"),
-            r.get("k_target"),
-            r.get("outliers"),
-            r.get("noise"),
-            r.get("density"),
-            r.get("seed"),
-            r.get("compactness"),
-            r.get("outlier_extremity"),
-        )
+        key = tuple(r.get(field) for field in TASK_KEYS)
         ari = r.get("ari")
         if ari is None:
             continue
@@ -245,8 +213,7 @@ def _load_training_data_v4() -> Tuple[
             rank_rows.append(algo_ari)
 
     if not fingerprints:
-        _TRAINING_CACHE_V4 = (None, None, None)
-        return _TRAINING_CACHE_V4
+        return (None, None, None)
 
     feature_names = sorted(fingerprints[0].keys())
     F = np.array(
@@ -258,7 +225,7 @@ def _load_training_data_v4() -> Tuple[
     F_std[F_std == 0] = 1.0
     F_norm = (F - F_mean) / F_std
 
-    _TRAINING_CACHE_V4 = (
+    return (
         F_norm,
         rank_rows,
         {
@@ -268,9 +235,9 @@ def _load_training_data_v4() -> Tuple[
             "n_tasks": len(fingerprints),
         },
     )
-    return _TRAINING_CACHE_V4
 
 
+@training_cache
 def _load_regressors_v4() -> Optional[Dict[str, Any]]:
     """Train one gradient-boosted ARI regressor per candidate algorithm.
 
@@ -278,21 +245,17 @@ def _load_regressors_v4() -> Optional[Dict[str, Any]]:
     actually run. ``GradientBoostingRegressor`` is used with modest
     capacity to suit the small training set (~118 tasks/algo).
     """
-    global _REGRESSORS_V4
-    if _REGRESSORS_V4 is not None:
-        return _REGRESSORS_V4
 
     F_norm, rank_rows, meta = _load_training_data_v4()
     if F_norm is None or rank_rows is None:
-        _REGRESSORS_V4 = {}
-        return _REGRESSORS_V4
+        return {}
 
     from sklearn.ensemble import GradientBoostingRegressor
 
     seen: set = set()
     for row in rank_rows:
         seen.update(row.keys())
-    seen -= _BLOCKED_TARGETS_V4
+    seen = {a for a in seen if not a.startswith("learned_router")}
 
     regressors: Dict[str, Any] = {}
     with warnings.catch_warnings():
@@ -317,8 +280,7 @@ def _load_regressors_v4() -> Optional[Dict[str, Any]]:
             except Exception:
                 continue
 
-    _REGRESSORS_V4 = regressors
-    return _REGRESSORS_V4
+    return regressors
 
 
 # ---------------------------------------------------------------------------
@@ -355,11 +317,11 @@ class Learned_router_v4(Algorithm):
 
     def _candidates_pool(self, rank_rows: List[Dict[str, float]]) -> List[str]:
         if self.candidates is not None:
-            return [c for c in self.candidates if c not in _BLOCKED_TARGETS_V4]
+            return [c for c in self.candidates if not c.startswith("learned_router")]
         seen: set = set()
         for row in rank_rows:
             seen.update(row.keys())
-        return [a for a in sorted(seen) if a not in _BLOCKED_TARGETS_V4]
+        return [a for a in sorted(seen) if not a.startswith("learned_router")]
 
     def _dispatch(
         self, algo: str, X: np.ndarray, k: Optional[int]

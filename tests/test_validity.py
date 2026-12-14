@@ -217,7 +217,7 @@ def test_isolated_runs_enforce_time_and_memory(tmp_path):
 
     class _Hog(Algorithm):
         def fit_predict(self, X, k=None):
-            np.ones((40000, 40000))  # ~12.8 GB
+            np.empty((40000, 40000))  # reserve address space without touching 12.8 GB
             return AlgoResult(labels=np.zeros(len(X), dtype=int), extra={})
 
     class _Spin(Algorithm):

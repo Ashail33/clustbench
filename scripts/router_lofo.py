@@ -32,6 +32,9 @@ ROUTERS = [
     "learned_router_v3",
     "learned_router_v4",
     "learned_router_v5",
+    "learned_router_v6",
+    "learned_router_v6b",
+    "learned_router_v6c",
     "learned_router_v7",
     "learned_router_v8",
 ]
@@ -52,11 +55,11 @@ from clustbench.metrics import inlier_scores
 tasks = json.loads(sys.argv[1]); routers = json.loads(sys.argv[2])
 for t in tasks:
     spec = DataSpec(n_samples=t["n_samples"], n_features=t["n_features"], centers=t["k_target"],
-                    compactness=t.get("compactness") or 1.0, seed=t["seed"],
+                    compactness=t["compactness"] if t.get("compactness") is not None else 1.0, seed=t["seed"],
                     outliers=t.get("outliers") or 0, noise=t.get("noise") or 0,
-                    density=t.get("density") or 1.0,
-                    outlier_extremity=t.get("outlier_extremity") or 1.0)
-    X, y, src = generate_with_provenance(t["dataset_id"], spec)
+                    density=t["density"] if t.get("density") is not None else 1.0,
+                    outlier_extremity=t["outlier_extremity"] if t.get("outlier_extremity") is not None else 1.0)
+    X, y, src = generate_with_provenance(t["dataset_id"], spec, strict=True)
     for r in routers:
         rec = dict(t, algo=r, dataset_source=src)
         try:
@@ -91,8 +94,8 @@ def run_fold(family: str, tasks: list[dict], results: pathlib.Path, routers: lis
     proc = subprocess.run([sys.executable, "-c", FOLD_CODE, json.dumps(tasks), json.dumps(routers)],
                           env=env, capture_output=True, text=True)
     out = [json.loads(line) for line in proc.stdout.splitlines() if line.startswith("{")]
-    if proc.returncode != 0:
-        print(f"[{family}] exit {proc.returncode}: {proc.stderr[-500:]}", file=sys.stderr)
+    if proc.returncode != 0 or len(out) != len(tasks) * len(routers):
+        raise RuntimeError(f"Incomplete fold for {family}: {proc.stderr[-500:]}")
     print(f"[{family}] {len(out)} rows", file=sys.stderr, flush=True)
     return out
 
@@ -116,24 +119,31 @@ def main() -> None:
         xs = [x for x in xs if x is not None]
         return sum(xs) / len(xs) if xs else None
 
+    def key(r):
+        return tuple(r.get(field) for field in TASK_FIELDS)
+
     indist = defaultdict(list)
     for r in rows:
         if r.get("algo") in args.routers and r.get("ari") is not None:
-            indist[r["algo"]].append(r["ari"])
+            indist[r["algo"], key(r)].append(r["ari"])
     summary = {}
     for a in args.routers:
         mine = [r for r in lofo if r["algo"] == a]
+        paired = [(r["ari"], mean(indist[a, key(r)])) for r in mine
+                  if r.get("ari") is not None and (a, key(r)) in indist]
         summary[a] = {
+            "n_paired": len(paired),
+            "paired_lofo_mean_ari": mean([x for x, _ in paired]),
             "lofo_mean_ari": mean([r.get("ari") for r in mine]),
-            "indist_mean_ari": mean(indist[a]),
+            "indist_mean_ari": mean([y for _, y in paired]),
             "n_tasks": sum(1 for r in mine if r.get("ari") is not None),
             "n_errors": sum(1 for r in mine if "error" in r),
             "per_family": {f: mean([r.get("ari") for r in mine if r["dataset_id"] == f]) for f in sorted(fams)},
         }
     args.out.write_text(json.dumps({"summary": summary, "rows": lofo}, indent=1))
     for a, s in summary.items():
-        print(f"{a:20s} in-dist {s['indist_mean_ari'] or float('nan'):.3f}  "
-              f"LOFO {s['lofo_mean_ari'] or float('nan'):.3f}  (n={s['n_tasks']}, errors={s['n_errors']})")
+        print(f"{a:20s} baseline {s['indist_mean_ari']}  paired LOFO {s['paired_lofo_mean_ari']}  "
+              f"(matched={s['n_paired']}, total={s['n_tasks']}, errors={s['n_errors']})")
 
 
 if __name__ == "__main__":

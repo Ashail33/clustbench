@@ -1,0 +1,96 @@
+import json
+import sys
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from clustbench import benchmark, metrics, stats
+from clustbench.cli import run
+from clustbench.training_data import hold_out, load_training_rows, training_cache
+
+
+def test_io_optional(monkeypatch):
+    assert benchmark._io_snapshot(object()) is None
+    def denied(self):
+        raise benchmark.psutil.AccessDenied()
+    monkeypatch.setattr(benchmark.psutil.Process, "io_counters", denied, raising=False)
+    result = benchmark.measure_resources(lambda: {"ok": True})
+    assert result["ok"] and "read_bytes" not in result
+
+
+@pytest.mark.parametrize("labels", [np.arange(6), np.zeros(6), np.full(6, -1)])
+def test_undefined_metrics_keep_external_scores(labels):
+    scores = metrics.bundle_scores(np.arange(6)[:, None], labels, labels)
+    assert scores["ari"] == 1
+    assert scores["davies_bouldin"] is scores["silhouette"] is scores["dunn"] is None
+    json.dumps(scores, allow_nan=False)
+
+
+def test_sampling_is_repeatable_and_invariant_to_label_names(monkeypatch):
+    monkeypatch.setattr(metrics, "DUNN_LIMIT", 15)
+    X = np.random.default_rng(42).normal(size=(100, 2))
+    labels = np.repeat([0, 1], 50)
+    scores = metrics.bundle_scores(X, labels, seed=3)
+    assert scores["dunn_approximate"]
+    assert scores["dunn"] == metrics.dunn_index(X, 1 - labels, seed=3)
+    assert scores["dunn"] == metrics.dunn_index(X, labels, seed=3)
+
+
+def test_matched_comparisons(tmp_path):
+    df = pd.DataFrame([(str(i), a, v) for i in range(6)
+                       for a, v in ([("A", 1.), ("B", .9), ("C", .7)] if i < 2 else [("B", .9)])],
+                      columns=["dataset_id", "algo", "ari"])
+    out = run.write_summary(df, tmp_path)["ari"]
+    assert out["n_complete_tasks"] == out["friedman"]["n_tasks"] == 2
+    assert out["average_ranks"][1] == {"algo": "B", "rank": 2.}
+    assert out["average_ranks"] == benchmark.average_ranks(df, "ari").to_dict("records")
+    df.loc[df.algo == "A", "ari"] = np.nan
+    assert run.write_summary(df, tmp_path)["ari"]["average_ranks"] == []
+    assert stats.task_matrix(df, "ari", algos=["B", "D"]).empty
+
+
+def test_cli_excludes_sibling_seeds_during_warmup_and_fit(tmp_path, monkeypatch):
+    path = tmp_path / "training.json"
+    path.write_text(json.dumps([dict(dataset_id=d, seed=i) for d in ("moons", "blobs") for i in (0, 1)]))
+    monkeypatch.setenv("CLUSTBENCH_ROUTER_TRAINING", str(path))
+    monkeypatch.delenv("CLUSTBENCH_ROUTER_EXCLUDE_DATASETS", raising=False)
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({
+        "algorithms": [{"name": "lr", "entry": "learned_router"}],
+        "datasets": [dict(id=d, n_samples=[30], n_features=[2], k_targets=[2], compactness=[1.])
+                     for d in ("moons", "blobs")],
+    }))
+    seen = []
+    @training_cache
+    def training():
+        return [r["dataset_id"] for r in load_training_rows()]
+    monkeypatch.setattr(run, "warm_up", lambda algos: seen.append(training()) if algos else None)
+    def fit(*args, **kwargs):
+        seen.append(training())
+        return [{"algo": "lr", "dataset_id": args[0]}]
+    monkeypatch.setattr(run, "run_task", fit)
+    monkeypatch.setattr(sys, "argv", ["clustbench", "--config", str(config), "--out", str(tmp_path)])
+    run.main()
+    assert seen == [["blobs"] * 2] * 2 + [["moons"] * 2] * 2
+    assert len(training()) == 4
+    with hold_out("moons"):
+        assert training() == ["blobs", "blobs"]
+
+
+def test_real_router_rebuilds_per_fold_and_preserves_task_settings(tmp_path, monkeypatch):
+    from clustbench.algorithms.learned_router import _load_training_data
+
+    rows = [dict(dataset_id=d, n_samples=80, n_features=2, k_target=2,
+                 compactness=c, outlier_extremity=x, seed=1, algo="kmeans", ari=score)
+            for d, score in (("blobs", .8), ("moons", .2))
+            for c, x in ((.5, 1.), (1., 1.), (1., 3.))]
+    path = tmp_path / "training.json"
+    path.write_text(json.dumps(rows))
+    monkeypatch.setenv("CLUSTBENCH_ROUTER_TRAINING", str(path))
+    monkeypatch.delenv("CLUSTBENCH_ROUTER_EXCLUDE_DATASETS", raising=False)
+    for family, expected in (("blobs", .2), ("moons", .8)):
+        with hold_out(family):
+            _, results, meta = _load_training_data()
+            assert meta["n_tasks"] == 3
+            assert results == [{"kmeans": expected}] * 3

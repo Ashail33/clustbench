@@ -60,7 +60,7 @@ def _numeric(df: pd.DataFrame, metric: str) -> pd.DataFrame:
     """
     d = df.copy()
     d[metric] = pd.to_numeric(d[metric], errors="coerce")
-    return d[d[metric].notna()]
+    return d[np.isfinite(d[metric])]
 
 
 def task_matrix(
@@ -77,11 +77,12 @@ def task_matrix(
     """
     keys = _keys(df, TASK_KEYS)
     d = _numeric(df, metric)
-    if algos is not None:
-        d = d[d["algo"].isin(list(algos))]
+    columns = sorted(set(df["algo"] if algos is None else algos))
+    d = d[d["algo"].isin(columns)]
     for k in keys:
         d[k] = d[k].fillna(-1) if d[k].dtype != object else d[k].fillna("")
     M = d.pivot_table(index=keys, columns="algo", values=metric, aggfunc="mean").astype(float)
+    M = M.reindex(columns=pd.Index(columns, name="algo"))
     if not higher:
         M = -M
     if complete_only:
@@ -98,6 +99,8 @@ def average_ranks(M: pd.DataFrame) -> pd.Series:
 def friedman(M: pd.DataFrame) -> Dict[str, float]:
     if M.shape[0] < 2 or M.shape[1] < 3:
         return {"error": "need >= 2 complete tasks and >= 3 algorithms"}
+    if M.nunique(axis=1).eq(1).all():
+        return {"error": "all scores tied"}
     stat, p = friedmanchisquare(*[M[c].values for c in M.columns])
     return {"statistic": float(stat), "p_value": float(p), "k": int(M.shape[1]), "n_tasks": int(M.shape[0])}
 
@@ -187,14 +190,13 @@ def bootstrap_ci(
     per = d.groupby(ck + ["algo"], dropna=False)[metric].mean().unstack("algo")
     lo_q, hi_q = (1 - level) / 2, 1 - (1 - level) / 2
     out: Dict[str, Dict[str, float]] = {}
-    n = per.shape[0]
-    idx = rng.integers(0, n, size=(n_boot, n))
     for a in per.columns:
         v = per[a].values
         ok = ~np.isnan(v)
         if ok.sum() == 0:
             continue
-        boots = np.array([np.nanmean(v[i]) for i in idx])
+        v = v[ok]
+        boots = rng.choice(v, size=(n_boot, len(v))).mean(axis=1)
         out[a] = {
             "mean": float(np.nanmean(v)),
             "ci_low": float(np.nanquantile(boots, lo_q)),
@@ -226,6 +228,7 @@ def summarize(
     higher: bool = True,
     top_k: int = 10,
     n_boot: int = 2000,
+    posthoc: bool = True,
 ) -> Dict[str, object]:
     """One-stop summary: ranks, Friedman, Nemenyi CD, Holm-Wilcoxon, CIs.
 
@@ -234,10 +237,17 @@ def summarize(
     number of comparisons, and so the Holm penalty, manageable.
     """
     M = task_matrix(df, metric, higher)
-    if M.shape[0] < 2:
-        return {"error": "no complete tasks"}
+    out = {
+        "n_complete_tasks": len(M),
+        "average_ranks": [],
+        "friedman": friedman(M),
+    }
+    if M.empty:
+        return {**out, "error": "no complete tasks"}
     ranks = average_ranks(M)
-    fr = friedman(M)
+    out["average_ranks"] = [{"algo": a, "rank": float(r)} for a, r in ranks.items()]
+    if not posthoc or len(M) < 2 or len(M.columns) < 2:
+        return out
     cd = nemenyi_cd(M.shape[1], M.shape[0])
     order = list(ranks.index)
     top = order[:top_k]
@@ -245,12 +255,8 @@ def summarize(
     best = order[0]
     pairs += [(best, b) for b in order[top_k:]]
     pw = pairwise_wilcoxon(M, pairs)
-    out: Dict[str, object] = {
-        "average_ranks": [{"algo": a, "rank": float(r)} for a, r in ranks.items()],
-        "friedman": fr,
-        "nemenyi_cd": float(cd),
-        "pairwise_wilcoxon_holm": pw,
-    }
+    out["nemenyi_cd"] = float(cd)
+    out["pairwise_wilcoxon_holm"] = pw
     if higher:
         out["bootstrap_ci"] = bootstrap_ci(df, metric, n_boot=n_boot)
         out["seed_variability"] = seed_variability(df, metric)

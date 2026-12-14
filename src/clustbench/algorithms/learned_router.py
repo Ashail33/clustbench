@@ -33,8 +33,8 @@ from training and evaluate only on that slice.
 from __future__ import annotations
 
 import json
-from ..training_data import load_training_rows, training_path
-import pathlib
+from ..stats import TASK_KEYS
+from ..training_data import load_training_rows, training_path, training_cache
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -42,16 +42,6 @@ import numpy as np
 
 from . import base as base_algos
 from .base import Algorithm, AlgoResult, Step, register
-
-
-# Module-level cache so the training data is built once per process.
-_TRAINING_CACHE: Optional[Tuple[np.ndarray, list, Dict[str, Any]]] = None
-
-# Algorithms the router is *not* allowed to dispatch to. learned_router
-# itself is excluded to prevent infinite recursion; algorithms that have
-# a strict superset (e.g. v1 when v3 exists for the same family) are
-# allowed because the kNN may rank them higher on specific regimes.
-_BLOCKED_TARGETS = {"learned_router"}
 
 
 def _fingerprint(X: np.ndarray, k: Optional[int]) -> Dict[str, float]:
@@ -130,50 +120,37 @@ def _regenerate_task(meta: dict):
             n_samples=int(meta["n_samples"]),
             n_features=int(meta["n_features"]),
             centers=int(meta["k_target"] or 2),
-            compactness=float(meta.get("compactness", 1.0) or 1.0),
+            compactness=float(meta["compactness"] if meta.get("compactness") is not None else 1.0),
+            outlier_extremity=float(meta["outlier_extremity"] if meta.get("outlier_extremity") is not None else 1.0),
             seed=int(meta["seed"]),
             outliers=int(meta.get("outliers", 0) or 0),
             noise=int(meta.get("noise", 0) or 0),
-            density=float(meta.get("density", 1.0) or 1.0),
+            density=float(meta["density"] if meta.get("density") is not None else 1.0),
         )
         return gen(spec)
     except Exception:
         return None
 
 
+@training_cache
 def _load_training_data() -> Tuple[Optional[np.ndarray], Optional[list], Optional[Dict[str, Any]]]:
     """Read docs/data/results.json, regenerate each historical task,
     compute fingerprints, and cache (F_norm, per-task ARI dicts, meta)."""
-    global _TRAINING_CACHE
-    if _TRAINING_CACHE is not None:
-        return _TRAINING_CACHE
 
-    repo_root = pathlib.Path(__file__).resolve().parents[3]
     results_path = training_path()
     if not results_path.exists():
-        _TRAINING_CACHE = (None, None, None)
-        return _TRAINING_CACHE
+        return (None, None, None)
 
     try:
         rows = load_training_rows()
     except Exception:
-        _TRAINING_CACHE = (None, None, None)
-        return _TRAINING_CACHE
+        return (None, None, None)
 
     # Group rows by exact task identity.
     by_task: Dict[tuple, Dict[str, float]] = defaultdict(dict)
     task_meta: Dict[tuple, dict] = {}
     for r in rows:
-        key = (
-            r.get("dataset_id"),
-            r.get("n_samples"),
-            r.get("n_features"),
-            r.get("k_target"),
-            r.get("outliers"),
-            r.get("noise"),
-            r.get("density"),
-            r.get("seed"),
-        )
+        key = tuple(r.get(field) for field in TASK_KEYS)
         ari = r.get("ari")
         if ari is None:
             continue
@@ -190,6 +167,7 @@ def _load_training_data() -> Tuple[Optional[np.ndarray], Optional[list], Optiona
             "n_features": r.get("n_features"),
             "k_target": r.get("k_target"),
             "compactness": r.get("compactness", 1.0),
+            "outlier_extremity": r.get("outlier_extremity"),
             "outliers": r.get("outliers", 0),
             "noise": r.get("noise", 0),
             "density": r.get("density", 1.0),
@@ -209,8 +187,7 @@ def _load_training_data() -> Tuple[Optional[np.ndarray], Optional[list], Optiona
         rank_rows.append(algo_ari)
 
     if not fingerprints:
-        _TRAINING_CACHE = (None, None, None)
-        return _TRAINING_CACHE
+        return (None, None, None)
 
     feature_names = sorted(fingerprints[0].keys())
     F = np.array([[fp[name] for name in feature_names] for fp in fingerprints], dtype=np.float64)
@@ -219,7 +196,7 @@ def _load_training_data() -> Tuple[Optional[np.ndarray], Optional[list], Optiona
     F_std[F_std == 0] = 1.0
     F_norm = (F - F_mean) / F_std
 
-    _TRAINING_CACHE = (
+    return (
         F_norm,
         rank_rows,
         {
@@ -229,7 +206,6 @@ def _load_training_data() -> Tuple[Optional[np.ndarray], Optional[list], Optiona
             "n_tasks": len(fingerprints),
         },
     )
-    return _TRAINING_CACHE
 
 
 def _algo_position_per_task(rank_rows: List[Dict[str, float]], algo: str) -> List[int]:
@@ -281,11 +257,11 @@ class Learned_router(Algorithm):
 
     def _candidates_pool(self, rank_rows: List[Dict[str, float]]) -> List[str]:
         if self.candidates is not None:
-            return [c for c in self.candidates if c not in _BLOCKED_TARGETS]
+            return [c for c in self.candidates if not c.startswith("learned_router")]
         seen: set = set()
         for row in rank_rows:
             seen.update(row.keys())
-        return [a for a in sorted(seen) if a not in _BLOCKED_TARGETS]
+        return [a for a in sorted(seen) if not a.startswith("learned_router")]
 
     def _dispatch(self, algo: str, X: np.ndarray, k: Optional[int]) -> AlgoResult:
         cls = base_algos.ALGO_REGISTRY.get(algo)

@@ -15,7 +15,6 @@ from .schemas import Record, StepRecord
 from .algorithms import base as base_algos
 from .algorithms.base import Step
 from .runners.external_runner import run_external
-from scipy.stats import friedmanchisquare
 from . import stats as _stats
 
 # Datasets that are supposed to be real data. If their generator falls back
@@ -91,17 +90,24 @@ def measure_resources(fn, repeats: int = 1):
     return out
 
 
+def _io_snapshot(proc):
+    try:
+        return proc.io_counters()
+    except (AttributeError, NotImplementedError, psutil.AccessDenied):
+        return None
+
+
 def _measure_once(fn):
     proc = psutil.Process()
     cpu_before = proc.cpu_times()
-    io_before = proc.io_counters() if proc.io_counters() else None
+    io_before = _io_snapshot(proc)
     rss_before = proc.memory_info().rss
     t0 = time.perf_counter()
     payload = fn()
     elapsed = time.perf_counter() - t0
     rss_after = proc.memory_info().rss
     cpu_after = proc.cpu_times()
-    io_after = proc.io_counters() if proc.io_counters() else None
+    io_after = _io_snapshot(proc)
     out = {
         "wall_time_s": elapsed,
         "rss_delta_mb": (rss_after - rss_before) / (1024 ** 2),
@@ -306,7 +312,7 @@ def run_task(
             np.save(npy_path, labels)
             payload.update({
                 "n_clusters_found": int(len(set(labels.tolist())) - (1 if -1 in labels else 0)),
-                "metrics": bundle_scores(X, labels, y_true=y),
+                "metrics": bundle_scores(X, labels, y_true=y, seed=seed),
                 "extra": extra_of(payload),
                 "labels_path": str(npy_path),
                 "trajectory": traj_of(payload),
@@ -379,68 +385,11 @@ def run_task(
 
 
 def average_ranks(df: pd.DataFrame, metric: str, higher=True) -> pd.DataFrame:
-    keys = [c for c in [
-        "dataset_id",
-        "n_samples",
-        "n_features",
-        "k_target",
-        "compactness",
-        "outliers",
-        "noise",
-        "density",
-        "outlier_extremity",
-        "seed",
-    ] if c in df.columns]
-    tasks = df[keys].drop_duplicates()
-    ranks: List[Dict[str, Any]] = []
-    for _, t in tasks.iterrows():
-        mask = (df[keys] == t.values).all(axis=1)
-        s = df[mask][["algo", metric]].copy()
-        if not higher:
-            s[metric] = -s[metric]
-        r = s.set_index("algo")[metric].rank(ascending=False, method="average")
-        ranks.extend([{"algo": a, "rank": float(rk)} for a, rk in r.items()])
-    return (
-        pd.DataFrame(ranks)
-        .groupby("algo", as_index=False)
-        .mean()
-        .sort_values("rank")
-    )
+    matrix = _stats.task_matrix(df, metric, higher)
+    if matrix.empty:
+        return pd.DataFrame(columns=["algo", "rank"])
+    return _stats.average_ranks(matrix).rename("rank").reset_index()
 
 
 def friedman(df: pd.DataFrame, metric: str, higher=True):
-    keys = [c for c in [
-        "dataset_id",
-        "n_samples",
-        "n_features",
-        "k_target",
-        "compactness",
-        "outliers",
-        "noise",
-        "density",
-        "outlier_extremity",
-        "seed",
-    ] if c in df.columns]
-    algos = sorted(df["algo"].unique())
-    tasks = df[keys].drop_duplicates().reset_index(drop=True)
-    M: List[List[float]] = []
-    for _, t in tasks.iterrows():
-        mask = (df[keys] == t.values).all(axis=1)
-        row = []
-        for a in algos:
-            v = df[mask & (df["algo"] == a)][metric].values
-            row.append(v[0] if len(v) else np.nan)
-        M.append(row)
-    M = np.array(M, dtype=float)
-    if not higher:
-        M = -M
-    M = M[~np.isnan(M).any(axis=1)]
-    if M.shape[0] == 0:
-        return {"error": "no complete tasks"}
-    stat, p = friedmanchisquare(*[M[:, i] for i in range(M.shape[1])])
-    return {
-        "statistic": float(stat),
-        "p_value": float(p),
-        "k": len(algos),
-        "n_tasks": int(M.shape[0]),
-    }
+    return _stats.friedman(_stats.task_matrix(df, metric, higher))

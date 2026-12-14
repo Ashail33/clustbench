@@ -18,8 +18,8 @@ dispatch target.
 from __future__ import annotations
 
 import csv
-from ..training_data import load_training_rows, training_path
-import pathlib
+from ..stats import TASK_KEYS
+from ..training_data import load_training_rows, training_path, training_cache
 import warnings
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Tuple
@@ -30,8 +30,6 @@ from . import base as base_algos
 from .base import Algorithm, AlgoResult, Step, register
 from .learned_router import _regenerate_task
 
-
-_TRAINING_CACHE_V8: Optional[Dict[str, Any]] = None
 
 _BLOCKED_ROUTERS_V8 = {
     "learned_router", "learned_router_v2", "learned_router_v3",
@@ -182,27 +180,20 @@ def _cflt(v: Any, default: float = 0.0) -> float:
         return default
 
 
+@training_cache
 def _load_training_data_v8() -> Optional[Dict[str, Any]]:
     """Group rows by task, regenerate (X, y), compute v8 fingerprints,
     and cache normalised feature matrix + per-task {algo: ari} dicts."""
-    global _TRAINING_CACHE_V8
-    if _TRAINING_CACHE_V8 is not None:
-        return _TRAINING_CACHE_V8
 
-    repo_root = pathlib.Path(__file__).resolve().parents[3]
     results_path = training_path()
     if not results_path.exists():
-        _TRAINING_CACHE_V8 = None
         return None
 
     by_task: Dict[tuple, Dict[str, float]] = defaultdict(dict)
     task_meta: Dict[tuple, dict] = {}
     try:
         for r in load_training_rows():
-            key = (r.get("dataset_id"), _cint(r.get("n_samples")),
-                   _cint(r.get("n_features")), _cint(r.get("k_target")),
-                   _cint(r.get("outliers")), _cint(r.get("noise")),
-                   _cflt(r.get("density"), 1.0), _cint(r.get("seed"), 1))
+            key = tuple(r.get(field) for field in TASK_KEYS)
             ari_raw = r.get("ari")
             try:
                 ari = float(ari_raw) if ari_raw not in (None, "") else None
@@ -224,11 +215,9 @@ def _load_training_data_v8() -> Optional[Dict[str, Any]]:
                 "outlier_extremity": _cflt(r.get("outlier_extremity"), 1.0),
             }
     except Exception:
-        _TRAINING_CACHE_V8 = None
         return None
 
     if not by_task:
-        _TRAINING_CACHE_V8 = None
         return None
 
     fingerprints: List[Dict[str, float]] = []
@@ -251,7 +240,6 @@ def _load_training_data_v8() -> Optional[Dict[str, Any]]:
         ari_rows.append(algo_ari)
 
     if not fingerprints:
-        _TRAINING_CACHE_V8 = None
         return None
 
     feature_names = sorted(fingerprints[0].keys())
@@ -273,12 +261,11 @@ def _load_training_data_v8() -> Optional[Dict[str, Any]]:
     ood_threshold = float(np.quantile(self_dists, _OOD_QUANTILE)) \
         if self_dists else float("inf")
 
-    _TRAINING_CACHE_V8 = {
+    return {
         "F": F_norm, "ari_rows": ari_rows, "feature_names": feature_names,
         "mean": F_mean, "std": F_std, "n_tasks": int(F_norm.shape[0]),
         "ood_threshold": ood_threshold,
     }
-    return _TRAINING_CACHE_V8
 
 
 # ---------------------------------------------------------------------------

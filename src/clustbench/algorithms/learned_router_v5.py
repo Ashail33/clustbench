@@ -21,7 +21,7 @@ Training procedure
 ------------------
 1. Read ``docs/data/results.json`` and group rows by task identity
    (dataset_id, n_samples, n_features, k_target, outliers, noise,
-   density, seed). For each unique task, regenerate the (X, y) pair
+   density, compactness, outlier_extremity, seed). For each unique task, regenerate the (X, y) pair
    from its DataSpec and compute the v4 fingerprint (20 features).
 2. For each task, simulate what v3 and v4 would *pick* — but only by
    running their internal prediction step, NOT their full ``fit_predict``
@@ -56,15 +56,14 @@ router's own trajectory.
 Dispatch blocking
 -----------------
 By construction v5 only ever forwards to v3 or v4, but
-``_BLOCKED_ROUTERS_V5`` still includes every router variant
+The candidate filter excludes every learned router variant
 (``learned_router``, ``learned_router_v2``, ``learned_router_v3``,
 ``learned_router_v4``, ``learned_router_v5``) as defence-in-depth in
 case the inner router's own decision tries to recurse.
 
 Caches
 ------
-Module-level caches ``_TRAINING_CACHE_V5`` and ``_CLASSIFIER_V5`` mean
-the meta training set is built once per process. The two inner routers
+Training data and classifiers are cached per fold. The two inner routers
 (``Learned_router_v3`` and ``Learned_router_v4``) are instantiated
 lazily on the first ``fit_predict`` call and cached as instance
 attributes so we don't pay v3/v4's training-data load cost at module
@@ -74,8 +73,8 @@ import.
 from __future__ import annotations
 
 import json
-from ..training_data import load_training_rows, training_path
-import pathlib
+from ..stats import TASK_KEYS
+from ..training_data import load_training_rows, training_path, training_cache
 import warnings
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Tuple
@@ -88,19 +87,8 @@ from .learned_router import _regenerate_task
 from .learned_router_v4 import _fingerprint_v4
 
 
-# Module-level caches: built once per process.
-_TRAINING_CACHE_V5: Optional[Dict[str, Any]] = None
-_CLASSIFIER_V5: Optional[Any] = None
-
 # All router variants are blocked as dispatch targets. v5 only forwards
 # to v3 / v4 by construction, but this is defence-in-depth.
-_BLOCKED_ROUTERS_V5 = {
-    "learned_router",
-    "learned_router_v2",
-    "learned_router_v3",
-    "learned_router_v4",
-    "learned_router_v5",
-}
 
 
 # ---------------------------------------------------------------------------
@@ -193,6 +181,7 @@ def _simulate_v4_pick(
 # Build the meta training set + classifier
 # ---------------------------------------------------------------------------
 
+@training_cache
 def _load_training_data_v5() -> Optional[Dict[str, Any]]:
     """Build the v5 meta training set.
 
@@ -210,36 +199,21 @@ def _load_training_data_v5() -> Optional[Dict[str, Any]]:
 
     Returns ``None`` if results.json is missing or empty.
     """
-    global _TRAINING_CACHE_V5
-    if _TRAINING_CACHE_V5 is not None:
-        return _TRAINING_CACHE_V5
 
-    repo_root = pathlib.Path(__file__).resolve().parents[3]
     results_path = training_path()
     if not results_path.exists():
-        _TRAINING_CACHE_V5 = None
         return None
 
     try:
         rows = load_training_rows()
     except Exception:
-        _TRAINING_CACHE_V5 = None
         return None
 
     # Group by task identity (same key v3 uses).
     by_task: Dict[tuple, Dict[str, float]] = defaultdict(dict)
     task_meta: Dict[tuple, dict] = {}
     for r in rows:
-        key = (
-            r.get("dataset_id"),
-            r.get("n_samples"),
-            r.get("n_features"),
-            r.get("k_target"),
-            r.get("outliers"),
-            r.get("noise"),
-            r.get("density"),
-            r.get("seed"),
-        )
+        key = tuple(r.get(field) for field in TASK_KEYS)
         ari = r.get("ari")
         if ari is None:
             continue
@@ -264,7 +238,6 @@ def _load_training_data_v5() -> Optional[Dict[str, Any]]:
         }
 
     if not by_task:
-        _TRAINING_CACHE_V5 = None
         return None
 
     # We need v3's training cache (for v3 normalisation + regressors) and
@@ -282,7 +255,6 @@ def _load_training_data_v5() -> Optional[Dict[str, Any]]:
     F3_norm, _, meta3 = _load_training_data_v3()
     F4_norm, _, meta4 = _load_training_data_v4()
     if meta3 is None or meta4 is None:
-        _TRAINING_CACHE_V5 = None
         return None
 
     v3_regs = _load_regressors_v3() or {}
@@ -294,7 +266,7 @@ def _load_training_data_v5() -> Optional[Dict[str, Any]]:
     seen: set = set()
     for algos in by_task.values():
         seen.update(algos.keys())
-    pool = sorted(seen - _BLOCKED_ROUTERS_V5)
+    pool = sorted(a for a in seen if not a.startswith("learned_router"))
     fallback = "pwcc_diverse"
 
     # Walk each task: simulate picks, look up actual ARIs, compute label.
@@ -384,7 +356,6 @@ def _load_training_data_v5() -> Optional[Dict[str, Any]]:
             v4_ari.append(float(v4_pick_ari))
 
     if not fps:
-        _TRAINING_CACHE_V5 = None
         return None
 
     # Deduplicate by fingerprint hash; aggregate by median ARI.
@@ -410,7 +381,7 @@ def _load_training_data_v5() -> Optional[Dict[str, Any]]:
     F_norm = (F - mean4) / std4   # reuse v4's normalisation for consistency
     y = np.array(y_unique, dtype=np.int64)
 
-    _TRAINING_CACHE_V5 = {
+    return {
         "F": F_norm,
         "y": y,
         "feature_names": feature_names_v4,
@@ -422,9 +393,9 @@ def _load_training_data_v5() -> Optional[Dict[str, Any]]:
         "n_v3_eq_v4": int(n_v3_eq_v4),
         "n_excluded": int(n_excluded),
     }
-    return _TRAINING_CACHE_V5
 
 
+@training_cache
 def _load_classifier_v5() -> Optional[Any]:
     """Train the stacker's RandomForest classifier.
 
@@ -432,9 +403,6 @@ def _load_classifier_v5() -> Optional[Any]:
     class in the training labels (in which case callers should fall
     back to always dispatching to v3).
     """
-    global _CLASSIFIER_V5
-    if _CLASSIFIER_V5 is not None:
-        return _CLASSIFIER_V5
 
     cache = _load_training_data_v5()
     if cache is None:
@@ -461,8 +429,7 @@ def _load_classifier_v5() -> Optional[Any]:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         clf.fit(F, y)
-    _CLASSIFIER_V5 = clf
-    return _CLASSIFIER_V5
+    return clf
 
 
 # ---------------------------------------------------------------------------

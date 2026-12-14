@@ -20,7 +20,7 @@ dependencies = [
   "pydantic>=2.0",
   # Inverse PCA: low-intrinsic-dim-in-high-ambient-dim synthetic
   # generator, used by gen_inverse_pca. From the companion repo.
-  "inverse-pca @ git+https://github.com/Ashail33/inverse_pca.git",
+  "inverse-pca @ git+https://github.com/Ashail33/inverse_pca.git@2c800d05dc98a72e6739224d6ad49ca28f026b2a",
 ]
 
 [project.optional-dependencies]

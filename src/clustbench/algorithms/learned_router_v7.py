@@ -22,7 +22,7 @@ Training procedure
 ------------------
 1. Read ``docs/data/results.json`` and group rows by task identity
    (dataset_id, n_samples, n_features, k_target, outliers, noise,
-   density, seed). For each task, regenerate (X, y) from its DataSpec
+   density, compactness, outlier_extremity, seed). For each task, regenerate (X, y) from its DataSpec
    and compute the 20-feature v4 fingerprint.
 2. Both ``learned_router_v3`` and ``learned_router_v6`` ran on the
    benchmark — their per-task ARIs are stored in the results rows
@@ -58,8 +58,7 @@ recurse.
 
 Caches
 ------
-Module-level caches ``_TRAINING_CACHE_V7`` and ``_CLASSIFIER_V7`` mean
-the meta training set is built once per process. The two inner routers
+Training data and classifiers are cached per fold. The two inner routers
 (``Learned_router_v3`` and ``Learned_router_v6``) are instantiated
 lazily on the first ``fit_predict`` call.
 """
@@ -67,8 +66,8 @@ lazily on the first ``fit_predict`` call.
 from __future__ import annotations
 
 import json
-from ..training_data import load_training_rows, training_path
-import pathlib
+from ..stats import TASK_KEYS
+from ..training_data import load_training_rows, training_path, training_cache
 import warnings
 from collections import defaultdict
 from typing import Any, Dict, List, Optional
@@ -80,10 +79,6 @@ from .base import Algorithm, AlgoResult, Step, register
 from .learned_router import _regenerate_task
 from .learned_router_v4 import _fingerprint_v4
 
-
-# Module-level caches: built once per process.
-_TRAINING_CACHE_V7: Optional[Dict[str, Any]] = None
-_CLASSIFIER_V7: Optional[Any] = None
 
 # All router variants are blocked as dispatch targets. v7 only forwards
 # to v3 / v6 by construction, but this is defence-in-depth.
@@ -106,6 +101,7 @@ _V6_WIN_MARGIN = 0.02
 # Build the meta training set + classifier
 # ---------------------------------------------------------------------------
 
+@training_cache
 def _load_training_data_v7() -> Optional[Dict[str, Any]]:
     """Build the v7 meta training set.
 
@@ -122,36 +118,21 @@ def _load_training_data_v7() -> Optional[Dict[str, Any]]:
 
     Returns ``None`` if results.json is missing/empty or no usable rows.
     """
-    global _TRAINING_CACHE_V7
-    if _TRAINING_CACHE_V7 is not None:
-        return _TRAINING_CACHE_V7
 
-    repo_root = pathlib.Path(__file__).resolve().parents[3]
     results_path = training_path()
     if not results_path.exists():
-        _TRAINING_CACHE_V7 = None
         return None
 
     try:
         rows = load_training_rows()
     except Exception:
-        _TRAINING_CACHE_V7 = None
         return None
 
     # Group by task identity (same key v5 uses).
     by_task: Dict[tuple, Dict[str, float]] = defaultdict(dict)
     task_meta: Dict[tuple, dict] = {}
     for r in rows:
-        key = (
-            r.get("dataset_id"),
-            r.get("n_samples"),
-            r.get("n_features"),
-            r.get("k_target"),
-            r.get("outliers"),
-            r.get("noise"),
-            r.get("density"),
-            r.get("seed"),
-        )
+        key = tuple(r.get(field) for field in TASK_KEYS)
         ari = r.get("ari")
         if ari is None:
             continue
@@ -176,7 +157,6 @@ def _load_training_data_v7() -> Optional[Dict[str, Any]]:
         }
 
     if not by_task:
-        _TRAINING_CACHE_V7 = None
         return None
 
     # We piggy-back on v4's normalisation parameters so the input
@@ -186,7 +166,6 @@ def _load_training_data_v7() -> Optional[Dict[str, Any]]:
 
     _, _, meta4 = _load_training_data_v4()
     if meta4 is None:
-        _TRAINING_CACHE_V7 = None
         return None
 
     feature_names = meta4["feature_names"]
@@ -244,7 +223,6 @@ def _load_training_data_v7() -> Optional[Dict[str, Any]]:
             v6_ari_list.append(float(v6_ari))
 
     if not fps:
-        _TRAINING_CACHE_V7 = None
         return None
 
     # Deduplicate by fingerprint hash; aggregate by median ARI. Mirrors
@@ -270,7 +248,7 @@ def _load_training_data_v7() -> Optional[Dict[str, Any]]:
     F_norm = (F - mean4) / std4
     y = np.array(y_unique, dtype=np.int64)
 
-    _TRAINING_CACHE_V7 = {
+    return {
         "F": F_norm,
         "y": y,
         "feature_names": feature_names,
@@ -281,9 +259,9 @@ def _load_training_data_v7() -> Optional[Dict[str, Any]]:
         "n_v6_better": int(y.sum()),
         "n_excluded": int(n_excluded),
     }
-    return _TRAINING_CACHE_V7
 
 
+@training_cache
 def _load_classifier_v7() -> Optional[Any]:
     """Train the stacker's RandomForest classifier.
 
@@ -291,9 +269,6 @@ def _load_classifier_v7() -> Optional[Any]:
     class in the training labels (in which case callers fall back to
     always dispatching to v3).
     """
-    global _CLASSIFIER_V7
-    if _CLASSIFIER_V7 is not None:
-        return _CLASSIFIER_V7
 
     cache = _load_training_data_v7()
     if cache is None:
@@ -319,8 +294,7 @@ def _load_classifier_v7() -> Optional[Any]:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         clf.fit(F, y)
-    _CLASSIFIER_V7 = clf
-    return _CLASSIFIER_V7
+    return clf
 
 
 # ---------------------------------------------------------------------------

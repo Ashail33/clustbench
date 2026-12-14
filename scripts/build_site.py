@@ -40,6 +40,7 @@ RESULT_COLS = [
     "silhouette",
     "davies_bouldin",
     "dunn",
+    "dunn_approximate",
     "wall_time_s",
     "wall_time_repeats",
     "rss_delta_mb",

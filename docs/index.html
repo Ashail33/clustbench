@@ -11,7 +11,7 @@
     --panel: #171a21;
     --border: #262a33;
     --fg: #e6e8ee;
-    --muted: #8a93a4;
+    --muted: #aab6cb;
     --accent: #4c8bf5;
   }
   * { box-sizing: border-box; }
@@ -91,12 +91,30 @@
     background: #0b0d11; color: var(--fg); border: 1px solid var(--border);
     border-radius: 4px; padding: 6px 10px; font-size: 12px; cursor: pointer; margin-top: 10px;
   }
+  header { background: linear-gradient(110deg, #162741, #111b29 65%, #103033); }
+  header > * { max-width: 1136px; margin-inline: auto !important; }
+  header h1 { font-size: clamp(24px, 4vw, 36px); letter-spacing: -.035em; }
+  nav { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 16px; }
+  nav a { color: #97ddda; font-size: 14px; text-underline-offset: 4px; }
+  .panel, .row > * { min-width: 0; }
+  .panel { scroll-margin-top: 16px; border-radius: 14px; }
+  .panel h2 { font-size: 18px; }
+  td.num { font-variant-numeric: tabular-nums; }
+  @media (max-width: 660px) {
+    main, header { padding: 16px; }
+    .panel { padding: 14px; }
+    .row { grid-template-columns: minmax(0, 1fr); }
+  }
 </style>
 </head>
 <body>
 <header>
-  <h1>Clustbench dashboard</h1>
+  <h1>Clustbench</h1>
   <p id="subtitle">Loading…</p>
+  <nav aria-label="Benchmark sections">
+    <a href="#comparison">Comparison</a><a href="#leaderboard">Runs</a>
+    <a href="#rank-tests">Rank tests</a><a href="#unseen-table">Held-out results</a>
+  </nav>
 </header>
 <main>
   <section class="panel" id="overview-panel">
@@ -105,8 +123,8 @@
   </section>
 
   <section class="panel">
-    <h2>Algorithm comparison</h2>
-    <p class="hint">Mean across all tasks in the current run. Bars are colored by algorithm.</p>
+    <h2 id="comparison">Algorithm comparison</h2>
+    <p class="hint">Each bar averages available runs. Coverage can differ by algorithm. Use the rank tests to compare shared tasks.</p>
     <div class="row">
       <canvas id="chart-ari"></canvas>
       <canvas id="chart-nmi"></canvas>
@@ -255,11 +273,9 @@
   </section>
 
   <section class="panel">
-    <h2>Dynamic rank tests</h2>
+    <h2 id="rank-tests">Matched task rankings</h2>
     <p class="hint">
-      Average per-algorithm rank and Friedman χ² are computed in the browser
-      from the loaded result rows. Add a new algorithm to the benchmark output,
-      rebuild <code>results.json</code>, and this table recomputes automatically.
+      Each metric uses tasks with a valid score for every algorithm. Repeated scores are averaged before ranking. Ties share a rank and the Friedman test adjusts for them.
     </p>
     <div class="row">
       <div>
@@ -453,6 +469,7 @@ function taskKey(r) {
     r.outliers,
     r.noise,
     r.density,
+    r.outlier_extremity,
     r.seed,
   ].join("|");
 }
@@ -480,6 +497,7 @@ const CONDITION_FIELDS = [
   "outliers",
   "noise",
   "density",
+  "outlier_extremity",
 ];
 
 function rankItems(items, metric, higher) {
@@ -559,6 +577,17 @@ function chiSquareSurvival(x, df) {
   return Math.max(0, Math.min(1, regularizedGammaQ(df / 2, x / 2)));
 }
 
+function completeScores(rows, algos, metric) {
+  const values = groupBy(rows, "algo");
+  const items = [];
+  for (const algo of algos) {
+    const value = mean((values.get(algo) || []).map(r => r[metric]));
+    if (value == null) return null;
+    items.push({ algo, value });
+  }
+  return items;
+}
+
 function computeRankTests(results) {
   const algos = [...new Set(results.map(r => r.algo))].sort();
   const byTask = new Map();
@@ -573,13 +602,9 @@ function computeRankTests(results) {
     const rankRows = [];
     const ranksByAlgo = new Map(algos.map(a => [a, []]));
     for (const rows of byTask.values()) {
-      const byAlgo = new Map(rows.map(r => [r.algo, r]));
-      const complete = algos.every(a => {
-        const v = byAlgo.get(a)?.[metric];
-        return v != null && Number.isFinite(Number(v));
-      });
-      if (!complete) continue;
-      const ranks = rankItems(algos.map(a => ({ algo: a, value: byAlgo.get(a)[metric] })), metric, higher);
+      const items = completeScores(rows, algos, metric);
+      if (!items) continue;
+      const ranks = rankItems(items, metric, higher);
       for (const a of algos) ranksByAlgo.get(a).push(ranks.get(a));
       rankRows.push(ranks);
     }
@@ -589,14 +614,23 @@ function computeRankTests(results) {
       rank: mean(ranksByAlgo.get(algo)),
     })).filter(r => r.rank != null).sort((a, b) => a.rank - b.rank);
 
-    let friedman = { error: "not enough complete tasks" };
+    let friedman = { error: "Need 2 complete tasks and 3 algorithms" };
     const n = rankRows.length;
     const k = algos.length;
-    if (n > 0 && k > 1) {
+    // Match scipy.stats.friedmanchisquare's correction for tied ranks.
+    let ties = 0;
+    for (const ranks of rankRows) {
+      const counts = new Map();
+      for (const r of ranks.values()) counts.set(r, (counts.get(r) || 0) + 1);
+      for (const t of counts.values()) ties += t ** 3 - t;
+    }
+    const denominator = n * (k ** 3 - k);
+    if (n >= 2 && k >= 3 && ties === denominator) friedman.error = "all scores tied";
+    if (n >= 2 && k >= 3 && ties < denominator) {
       const avg = new Map(averageRanks.map(r => [r.algo, r.rank]));
       const center = (k + 1) / 2;
       const sumSq = algos.reduce((acc, a) => acc + Math.pow((avg.get(a) ?? center) - center, 2), 0);
-      const statistic = (12 * n / (k * (k + 1))) * sumSq;
+      const statistic = (12 * n / (k * (k + 1))) * sumSq / (1 - ties / denominator);
       friedman = {
         statistic,
         p_value: chiSquareSurvival(statistic, k - 1),
@@ -623,14 +657,9 @@ function computeDetailedRanks(rows, metric, higher) {
   let completeTasks = 0;
 
   for (const taskRows of byTask.values()) {
-    const byAlgo = new Map(taskRows.map(r => [r.algo, r]));
-    const complete = algos.every(a => {
-      const v = byAlgo.get(a)?.[metric];
-      return v != null && Number.isFinite(Number(v));
-    });
-    if (!complete) continue;
+    const items = completeScores(taskRows, algos, metric);
+    if (!items) continue;
     completeTasks += 1;
-    const items = algos.map(a => ({ algo: a, value: Number(byAlgo.get(a)[metric]) }));
     const ranks = rankItems(items, metric, higher);
     let bestRank = Infinity;
     for (const a of algos) bestRank = Math.min(bestRank, ranks.get(a));
@@ -791,7 +820,7 @@ function render(results, trajectories, manifest, summary) {
     });
     const thead = document.querySelector("#table-ranks thead");
     const tbody = document.querySelector("#table-ranks tbody");
-    if (!metrics.length) {
+    if (!algosSorted.length) {
       thead.innerHTML = "<tr><th>algo</th></tr>";
       tbody.innerHTML = `<tr><td>No rankable metrics found in results.json.</td></tr>`;
       return;
