@@ -51,3 +51,4 @@ from . import flhmm  # noqa: F401
 from . import flh_cycle  # noqa: F401
 from . import mcg  # noqa: F401
 from . import adaptive_graph  # noqa: F401
+from . import tangent_graph_v2  # noqa: F401
