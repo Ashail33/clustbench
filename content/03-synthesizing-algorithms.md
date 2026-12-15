@@ -1,7 +1,7 @@
 ---
 title: "Letting the Analysis Design the Algorithm"
 subtitle: "If GMM owns robustness and spectral owns non-convex shapes, what happens when you compose the winning mechanisms into new algorithms?"
-series: "Benchmarking 44 Clustering Algorithms, Part 3"
+series: "Benchmarking 61 Clustering Algorithms, Part 3"
 tags: [machine-learning, clustering, algorithm-design, data-science]
 ---
 
@@ -64,19 +64,19 @@ the *whole lineage*, not just the survivor.
 
 ## What the benchmark said
 
-The honest scorecard, mean ARI across 15 dataset configs:
+The honest scorecard, mean ARI across all 140 tasks:
 
 | algorithm | mean ARI |
 |---|---|
-| spectral (best classical) | 0.765 |
-| gmm | 0.745 |
-| **aura_v3** | **0.748** |
-| **rapid / rapid_v3** | **0.738** |
-| k-means | 0.681 |
+| spectral (best classical) | 0.763 |
+| **aura_v3** | **0.737** |
+| **rapid / rapid_v3** | **0.702 / 0.699** |
+| gmm | 0.699 |
+| k-means | 0.655 |
 
 The synthesized algorithms landed *competitive with the best classical
-methods* (`aura_v3` essentially ties GMM), but they did **not** blow
-past them. That's worth sitting with. Composing winning mechanisms
+methods* (`aura_v3` beats GMM and sits just behind spectral), but they
+did **not** blow past them. That's worth sitting with. Composing winning mechanisms
 gets you to the frontier of what the components can do; it doesn't move
 the frontier. The routing overhead and the imperfect probes eat much
 of the theoretical gain.
@@ -95,8 +95,9 @@ history.
 
 That's Part 4: the learned router, a model trained on every past
 result to predict which algorithm will win on a dataset it's never
-seen. It climbs to the top of the leaderboard. And then, in Part 5, it
-falls off a cliff the moment it meets genuinely unseen data.
+seen. It climbs to the top of the leaderboard. And then, in Part 5, I
+find out how much of that lead it owes to having seen something
+similar before.
 
 Code, with every algorithm version preserved:
 https://github.com/Ashail33/clustbench

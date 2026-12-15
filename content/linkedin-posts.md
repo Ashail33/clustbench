@@ -12,8 +12,8 @@ Hashtags to rotate: #MachineLearning #Clustering #DataScience
 ## For Part 1: The setup
 
 **Post 1a (launch)**
-> Everyone benchmarks clustering on iris and two moons. I ran 43
-> algorithms across 15 dataset regimes, and made the whole thing
+> Everyone benchmarks clustering on iris and two moons. I ran 61
+> algorithms across 20 dataset families, and made the whole thing
 > re-run itself on every commit.
 
 My master's thesis ended with the usual frozen comparison table: this
@@ -107,7 +107,8 @@ fingerprints, where the label is "the algorithm that won on similar
 data before." Established idea (meta-learning / landmarking), fresh
 benchmark.
 
-Best version beat the best single classical algorithm by +0.11 ARI.
+Best version beat the best single algorithm by about 0.05 ARI, a
+statistically significant gap.
 
 And the best part: when I added a new algorithm later, the router
 learned to use it with ZERO code changes, just re-running the
@@ -118,43 +119,41 @@ benchmark. A self-extending system. Part 4 👇
 ## For Part 5: THE VIRAL CANDIDATE
 
 **Post 5a (the main one, push this hardest)**
-> I spent weeks building 7 versions of a learned model to pick the best
-> clustering algorithm. Then I tested it on data it had never seen. It
-> lost to a plain mixture model from the 2000s.
+> I drafted a post about my best model overfitting and losing to a
+> simple one. Then I found the bug in my test.
 >
-> It's the most useful result I got. Here's why. 🧵
+> The corrected result is less dramatic and more useful. 🧵
 
-My #1-ranked router scored 0.879 on the training distribution. On
-genuinely out-of-distribution data (new sizes, dims, k, outlier
-extremities, far-off seeds) it dropped to 0.753, a 13-point fall.
+My #1 clustering router seemed to drop 13 ARI points on unseen data,
+while the simplest router gained and a plain mixture model won. A
+perfect cautionary tale. I'd already written it up.
 
-The pattern was brutal and clean: the MORE sophisticated the router,
-the HARDER it fell. The four fanciest models each lost 11–13 ARI
-points. The SIMPLEST router actually gained. And the overall winner on
-unseen data wasn't a router at all: it was `lmm`, a basic mixture
-model.
+Then I added validity checks. The unseen config had a YAML bug
+(`1e-4` parsed as a string, so GMM never ran), and the routers had
+been trained on an older, narrower grid. Fixed and retrained, the top
+routers didn't collapse at all.
 
-The sophistication that won on training data was exactly the
-sophistication that failed to generalize. Bias-variance tradeoff in a
-clustering costume.
+The harder test hides a whole dataset family during training. There
+the routers drop from 0.815 to 0.745 and tie with LMM and spectral
+clustering. Their edge comes from having seen a family's winner before.
+And the "simplest model wins" moral? Gone.
 
-Three takeaways that apply to anyone doing AutoML or model selection:
-1. Your leaderboard lies, by an amount that GROWS with model
-   sophistication.
-2. The fix is more data coverage, not a cleverer model.
-3. The only honest number comes from data your system has never
-   touched, and you have to build that test on purpose.
+Three takeaways for anyone doing AutoML or model selection:
+1. In-distribution leaderboards are optimistic. Measure by how much.
+2. "Unseen" means two things: new settings of familiar data, or a new
+   kind of data. Test the one you'll deploy into.
+3. Check the test behind your favourite result. Mine produced the most
+   quotable finding in the project, and it was wrong.
 
-I built something elaborate and its most valuable output was proof I
-didn't need it. Full write-up + reproducible config 👇
-[attach: the trained-vs-unseen table as an image]
+Full write-up + reproducible config 👇
+[attach: the held-out-family table as an image]
 
 **Post 5b (shorter reshare a few days later)**
-> Reminder that your validation score and your real-world score are
-> different numbers, and the gap grows with how clever your model is.
+> The most shareable result in my project was produced by a broken
+> test.
 >
-> Seven routers. Each scored better than the last on training data.
-> Each generalized worse. The chart that taught me this 👇
+> The more a finding flatters your story, the harder you should look
+> at the harness that produced it. What the fixed test showed 👇
 [attach: same table]
 
 ---
@@ -200,7 +199,7 @@ Reporting the ceiling, not just the win. Part 6 👇
 > lesson wasn't an algorithm: it was that infrastructure changes which
 > questions you can even ask.
 
-When re-running a 43-algorithm comparison costs nothing, you stop
+When re-running a 61-algorithm comparison costs nothing, you stop
 asking "is this good?" and start asking "good compared to what, where,
 and does it survive a distribution shift?"
 

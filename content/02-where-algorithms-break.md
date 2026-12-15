@@ -1,7 +1,7 @@
 ---
 title: "Where Each Clustering Algorithm Actually Breaks"
 subtitle: "Not 'k-means struggles with non-convex shapes,' but which line of the algorithm causes it, and what you'd change to fix it."
-series: "Benchmarking 44 Clustering Algorithms, Part 2"
+series: "Benchmarking 61 Clustering Algorithms, Part 2"
 tags: [machine-learning, clustering, algorithms, data-science]
 ---
 
@@ -13,7 +13,7 @@ initialization. The folklore is true but useless: it tells you *that*
 an algorithm fails without telling you *why*, and the "why" is where
 the fix lives.
 
-After running 43 algorithms across 15 dataset regimes (Part 1), I went
+After running 61 algorithms across 20 dataset families (Part 1), I went
 back and asked a sharper question for each method: **which specific
 computation is the bottleneck, and what would you have to replace to
 lift it?** Three failure axes kept recurring (outliers, non-convex
@@ -41,9 +41,17 @@ corrupts every downstream assignment. The one consistent exception is
 the **Gaussian Mixture Model**, and the exception is instructive: GMM's
 mean update is *weighted by posterior responsibility*. An outlier that
 fits no component gets near-zero weight in the M-step, so it barely
-moves the means. In the benchmark, GMM is the most outlier-robust of
-the centroid-style methods by a wide margin (mean ARI 0.745), not
-because it's "better," but because it downweights instead of averaging.
+moves the means. On the benchmark's outlier tasks, GMM has the best
+plain ARI of the centroid-style methods by a wide margin (0.702 against
+0.531 for k-means), not because it's "better," but because it
+downweights instead of averaging.
+
+One caveat I only found later. Plain ARI counts the injected outliers
+as a cluster of their own, so it rewards an algorithm for parking them
+together. Score only the true inliers and GMM's lead disappears: 0.668
+against 0.669 for k-means. Part of GMM's edge is how it handles the
+outliers, not how well it clusters everything else. Which score is
+right depends on your application, so the benchmark now reports both.
 
 **The fix menu**, cheapest first:
 
@@ -97,15 +105,24 @@ vice versa:
   the harshest assumptions (convex, known k).
 - **spectral** wins quality but pays an eigendecomposition that scales
   badly.
-- **agglomerative, chameleon, LMM** are quadratic-ish: great quality,
+- **agglomerative, chameleon** are quadratic-ish: great quality,
   punishing at scale.
 
-The only algorithm that combines roughly linear scaling *and* decent
-quality across most datasets is **BIRCH**: it summarizes the data into
-a tree of cluster features and clusters those, paying a small accuracy
-tax for honest linearity. If I had to pick one default for "big,
-mostly-convex, k roughly known," it'd be BIRCH followed by a cheap
-final k-means on the leaf summaries.
+On the small grid (n up to 2,000), **BIRCH** looked like the one
+algorithm with roughly linear scaling *and* decent quality: it
+summarizes the data into a tree of cluster features and clusters
+those. A later big-data sweep proved that wrong. In 10 dimensions,
+beyond about 3,000 points, BIRCH's log-log slope is 2.1 and it takes
+143 seconds at n=50,000, because with the default threshold the tree
+grows too many leaves. (On 2-D moons it does stay linear.)
+
+What genuinely stays near-linear is mini-batch k-means, streaming
+coresets, FMM and GMM. And the surprise of that sweep was LMM: it uses
+the same graph Laplacian as spectral clustering but scales with a
+slope of 1.5 against spectral's 2.9, so 6 seconds against 297 at
+n=30,000, with both scoring ARI 1.00. For "big, mostly-convex, k
+roughly known," my default is now mini-batch k-means or GMM. For
+non-convex shapes at scale, LMM.
 
 ## Why this matters for what comes next
 

@@ -1,7 +1,7 @@
 ---
 title: "Teaching a Reinforcement-Learning Agent to Cluster From Primitives"
 subtitle: "I broke clustering into 8 primitive moves and tried to teach an agent to chain them. It learned the spectral trick from imitation alone, then hit a wall on bigger data. Here's exactly where, and why."
-series: "Benchmarking 44 Clustering Algorithms: Part 6"
+series: "Benchmarking 61 Clustering Algorithms: Part 6"
 tags: [machine-learning, reinforcement-learning, clustering, behavior-cloning, data-science]
 ---
 
@@ -102,11 +102,11 @@ A learned policy rediscovered the core idea of spectral clustering as a
 ## The wall: it doesn't generalize to bigger data
 
 Now the honest half. Across the full benchmark, `rl_pipeline` ranked
-**36th of 43**, mean ARI **0.584**, well below the routers (0.82–0.88)
-and below plain spectral (0.765).
+**46th of 61**, mean ARI **0.604**, well below the top routers
+(0.815) and below plain spectral (0.763).
 
 It's bimodal. On its Gaussian-mixture wheelhouse it's excellent:
-anisotropic blobs 0.996, a graph SBM 0.982. But on the same circles it
+anisotropic blobs 1.000, a graph SBM 0.989. But on the same circles it
 *aced* at 300 points, it scored **−0.001 at 500 points**.
 
 I dug into why, and the failure is precise and instructive. At n=500
