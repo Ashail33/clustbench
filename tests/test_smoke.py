@@ -24,6 +24,7 @@ from clustbench.algorithms.base import ALGO_REGISTRY
 EXPECTED_ALGOS = {
     "kmeans",
     "minibatch_kmeans",
+    "e_means",
     "dbscan",
     "birch_algo",
     "clarans",

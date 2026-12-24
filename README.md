@@ -224,6 +224,7 @@ documented in `src/clustbench/runners/external_runner.py`.
 | ----------------- | ------------ | -------------- | ------------------------------------------------------------------------- |
 | `kmeans`          | python       | yes            | manual EM loop captures centroids per iteration                           |
 | `minibatch_kmeans`| python (sklearn wrapper) | no | fast baseline                                                             |
+| `e_means`         | python (custom) | no          | moving-average mini-batch k-means with centroid revival; [results](docs/reports/e_means.md) |
 | `dbscan`          | python (sklearn wrapper) | no | density-based, ignores `k`                                                |
 | `birch_algo`      | python (sklearn wrapper) | no | hierarchical                                                              |
 | `clarans`         | python (custom) | yes         | k-medoids with random local search                                        |
