@@ -149,6 +149,10 @@ algorithms:
     kind: python
     entry: minibatch_kmeans
     params: {batch_size: 100, max_iter: 100}
+  - name: e_means
+    kind: python
+    entry: e_means
+    params: {epochs: 3, n_init: 3}
   - name: pwcc
     kind: python
     entry: pwcc

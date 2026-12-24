@@ -7,6 +7,7 @@ algorithm module, populating :data:`clustbench.algorithms.base.ALGO_REGISTRY`.
 from . import base  # noqa: F401
 from . import kmeans  # noqa: F401
 from . import minibatch_kmeans  # noqa: F401
+from . import e_means  # noqa: F401
 from . import dbscan  # noqa: F401
 from . import birch  # noqa: F401
 from . import clarans  # noqa: F401

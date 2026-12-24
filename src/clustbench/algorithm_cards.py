@@ -131,6 +131,14 @@ _card("minibatch_kmeans",
       memory_complexity=lambda n, d, k: 200 * d + k * d,
       hyperparameters={"batch_size": (50, 2000), "max_iter": (10, 500)})
 
+_card("e_means",
+      family="centroid",
+      mechanism_tags={"online_update", "minibatch", "mean_centroid"},
+      inductive_biases={"convex_clusters", "isotropic_clusters", "needs_k", "scales_linear"},
+      time_complexity=lambda n, d, k: 9 * n * d * k,  # 3 epochs x 3 restarts
+      memory_complexity=lambda n, d, k: n * d + k * d,
+      hyperparameters={"epochs": (1, 10), "n_init": (1, 10)})
+
 _card("parallel_kmeans",
       family="centroid",
       mechanism_tags={"em_update", "mapreduce", "mean_centroid"},
